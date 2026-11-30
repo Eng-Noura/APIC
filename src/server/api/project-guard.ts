@@ -14,7 +14,7 @@ export async function requireProjectEdit(projectId: string | null | undefined, u
   if (!projectId) return null;
   // `take: false` = only refuse while somebody else holds it, without taking it (automatic syncs that run when a page opens)
   const status = opts.take === false ? await getStatus(projectId, userId) : (await acquireForWrite(projectId, userId)).ok ? null : (await getStatus(projectId, userId));
-  if (!status || !status.holder || status.mine) return null;
+  if (!status || !status.holder || status.mine || status.editor) return null;
   return NextResponse.json({ error: lockedMessage(status.holder.name), code: "PROJECT_LOCKED", holder: status.holder }, { status: 423 });
 }
 

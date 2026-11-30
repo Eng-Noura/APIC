@@ -363,8 +363,21 @@ model ProjectLock {
   acquiredAt  DateTime @default(now())
   lastBeatAt  DateTime @default(now()) // the holder's open page checks in
   lastWriteAt DateTime @default(now()) // the holder's last change
+  coEditors   String[] @default([]) // people the holder let edit alongside them; cleared whenever the lock is released or taken anew
 
   @@map("project_locks")
+}
+
+// Who has a project open right now (a heartbeat every ~8 s), so the project's editor can see who is looking and let them edit.
+model ProjectViewer {
+  id         String   @id @default(cuid())
+  projectId  String
+  userId     String
+  lastSeenAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([projectId, lastSeenAt])
+  @@map("project_viewers")
 }
 
 // Who has a project's 2D / 1D nest open right now (a heartbeat every ~10 s), so people see each other and
