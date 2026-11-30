@@ -9,7 +9,7 @@ interface Holder { userId: string; name: string; since: string; freesAt: string 
 interface Person { userId: string; name: string }
 interface Standing {
   holder: Holder | null;
-  /** I am the project's editor (the first to open it) */
+  /** I am the project's editor (the first to press "Start editing") */
   mine: boolean;
   /** the editor let me edit alongside them */
   editor: boolean;
@@ -17,13 +17,17 @@ interface Standing {
   /** people looking at the project right now (only sent to the editor) */
   viewers: Person[];
   canTakeOver: boolean;
+  /** my role may edit the Part List (so "Start editing" is offered) */
+  canEdit: boolean;
 }
 
 type Action = "claim" | "beat" | "release" | "takeover" | "grant" | "revoke";
 
 interface LockContextValue extends Standing {
-  /** somebody else is editing this project and I was not let in: nothing here may be changed */
+  /** I am not editing (nobody is, or somebody else is and I was not let in): nothing here may be changed until I press "Start editing" */
   readOnly: boolean;
+  /** "Start editing": become the project's editor (refused when somebody else already is) */
+  startEditing: () => Promise<void>;
   release: () => Promise<void>;
   takeOver: () => Promise<void>;
   grant: (userId: string) => Promise<void>;
@@ -31,21 +35,20 @@ interface LockContextValue extends Standing {
   refresh: () => Promise<void>;
 }
 
-const FREE: Standing = { holder: null, mine: false, editor: false, coEditors: [], viewers: [], canTakeOver: false };
+const FREE: Standing = { holder: null, mine: false, editor: false, coEditors: [], viewers: [], canTakeOver: false, canEdit: false };
 const BEAT_MS = 8_000;
 const noop = async () => {};
 
-const LockContext = React.createContext<LockContextValue>({ ...FREE, readOnly: false, release: noop, takeOver: noop, grant: noop, revoke: noop, refresh: noop });
+const LockContext = React.createContext<LockContextValue>({ ...FREE, readOnly: false, startEditing: noop, release: noop, takeOver: noop, grant: noop, revoke: noop, refresh: noop });
 
 /**
- * Who is editing the active project. Opening the project makes you its editor if nobody else is; otherwise you only look
- * (and the editor may let you in). Checks in every 8 s (this keeps the editor's lock alive); every page and tool below reads it.
+ * Who is editing the active project. Opening the project only lets you look. The first person to press "Start editing" becomes
+ * its editor; everybody else keeps looking (the editor may let them in). Checks in every 8 s (this keeps the editor's lock
+ * alive); every page and tool below reads it.
  */
 export function ProjectLockProvider({ children }: { children: React.ReactNode }) {
   const { projectId } = useTakeoffProject();
   const [standing, setStanding] = React.useState<Standing>(FREE);
-  const mineRef = React.useRef(false);
-  const heldRef = React.useRef(false);
 
   const call = React.useCallback(async (action: Action, userId?: string) => {
     if (!projectId) return;
@@ -54,19 +57,19 @@ export function ProjectLockProvider({ children }: { children: React.ReactNode })
       const j = (await res.json().catch(() => null)) as (Standing & { error?: string }) | null;
       if (!res.ok) { if (j?.error) toast.error(j.error); return; }
       if (j) {
-        setStanding({ holder: j.holder, mine: j.mine, editor: j.editor, coEditors: j.coEditors ?? [], viewers: j.viewers ?? [], canTakeOver: j.canTakeOver });
-        mineRef.current = j.mine; heldRef.current = !!j.holder;
+        setStanding({ holder: j.holder, mine: j.mine, editor: j.editor, coEditors: j.coEditors ?? [], viewers: j.viewers ?? [], canTakeOver: j.canTakeOver, canEdit: j.canEdit });
+        // somebody pressed it a moment before me
+        if (action === "claim" && !j.mine && j.holder) toast.info(`${j.holder.name} is already editing this project.`);
       }
     } catch { /* offline: keep what we know; the next check-in tries again */ }
   }, [projectId]);
 
   React.useEffect(() => {
-    setStanding(FREE); mineRef.current = false; heldRef.current = false;
+    setStanding(FREE);
     if (!projectId) return;
-    void call("claim"); // opening the project: its editor if nobody holds it, otherwise a viewer
+    void call("beat"); // opening the project: you look; "Start editing" is what makes you its editor
     const id = setInterval(() => void call("beat"), BEAT_MS);
-    // back on this tab: take the project if it was freed meanwhile, else just check in
-    const onVisible = () => { if (document.visibilityState === "visible") void call(heldRef.current ? "beat" : "claim"); };
+    const onVisible = () => { if (document.visibilityState === "visible") void call("beat"); };
     // the page closes: let go at once (the editor's lock, and everybody's permission with it), so the next person does not wait
     const onLeave = () => {
       try { navigator.sendBeacon?.("/api/project-lock", new Blob([JSON.stringify({ projectId, action: "release" })], { type: "application/json" })); } catch { /* closing anyway */ }
@@ -78,7 +81,8 @@ export function ProjectLockProvider({ children }: { children: React.ReactNode })
 
   const value = React.useMemo<LockContextValue>(() => ({
     ...standing,
-    readOnly: !!standing.holder && !standing.mine && !standing.editor,
+    readOnly: !standing.mine && !standing.editor,
+    startEditing: () => call("claim"),
     release: () => call("release"),
     takeOver: () => call("takeover"),
     grant: (userId) => call("grant", userId),
@@ -103,14 +107,24 @@ function PersonRow({ name, action }: { name: string; action: React.ReactNode }) 
 }
 
 /**
- * Red: somebody else is editing, you can only look.  Quiet: you were let in / you are the editor (others only look) —
+ * Free: "Start editing".  Red: somebody else is editing, you can only look.  Quiet: you were let in / you are the editor (others only look) —
  * the editor sees who is looking and can let them edit, and has "Finish editing".
  */
 export function ProjectLockBanner() {
-  const { holder, mine, editor, readOnly, canTakeOver, coEditors, viewers, release, takeOver, grant, revoke } = useProjectLock();
-  if (!holder) return null;
+  const { holder, mine, editor, canEdit, canTakeOver, coEditors, viewers, startEditing, release, takeOver, grant, revoke } = useProjectLock();
 
-  if (readOnly) {
+  if (!holder) {
+    if (!canEdit) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+        <LockOpen className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">Nobody is editing this project. You can look; press “Start editing” to change the Part List or the nests — others will then only look unless you let them in.</span>
+        <Button size="sm" className="h-7" onClick={() => void startEditing()}>Start editing</Button>
+      </div>
+    );
+  }
+
+  if (!mine && !editor) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-900 dark:text-red-200">
         <Lock className="h-4 w-4 shrink-0" />

@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
 import { TAKEOVER_ROLES } from "@/server/calc/project-lock";
 import { can } from "@/server/rbac/permissions";
+import type { Role } from "@prisma/client";
 import { beat, claim, getStatus, grant, release, revoke, takeOver, type LockStatus } from "@/server/services/project-lock.service";
 
-const withRights = (status: LockStatus, role: string) => ({ ...status, canTakeOver: (TAKEOVER_ROLES as readonly string[]).includes(role) });
+const withRights = (status: LockStatus, role: Role) => ({ ...status, canTakeOver: (TAKEOVER_ROLES as readonly string[]).includes(role), canEdit: can(role, "takeoff.edit") });
 
 // Who is editing a project. GET = the standing; POST { projectId, action }:
-//   "claim"    the person opened the project: its editor if nobody holds it, otherwise they just look
+//   "claim"    "Start editing": the person becomes the project's editor if nobody holds it
 //   "beat"     the open page checks in (keeps the holder's lock) and gets the standing back
 //   "grant"    { userId } the editor lets somebody edit alongside them
 //   "revoke"   { userId } the editor takes that back
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: 403 });
     return NextResponse.json(withRights(r.status, role));
   }
-  // opening the project makes the person its editor only if their role may edit (a read-only role just looks)
+  // only a role that may edit can start editing (a read-only role just looks)
   if (body.action === "claim" && can(role, "takeoff.edit")) return NextResponse.json(withRights(await claim(projectId, userId), role));
   return NextResponse.json(withRights(await beat(projectId, userId), role));
 }

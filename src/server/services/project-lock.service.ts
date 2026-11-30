@@ -1,6 +1,6 @@
 // Who may change a project (rules: src/server/calc/project-lock.ts).
 //
-//   claim            the person opens the project: they become its editor if nobody holds it, otherwise they only look
+//   claim            the person presses "Start editing": they become the project's editor if nobody holds it, otherwise they only look
 //   acquireForWrite  called by every change to the project's Part List / nests: takes the lock if it is free or mine (or
 //                    renews it when the holder let me edit), refuses when somebody else holds it
 //   beat             the open page checks in (the holder's check-in keeps the lock); every page gets the current standing back
@@ -67,7 +67,7 @@ async function touchViewer(projectId: string, userId: string): Promise<void> {
   if (Math.random() < 0.05) await prisma.projectViewer.deleteMany({ where: { lastSeenAt: { lt: new Date(Date.now() - 24 * 3600 * 1000) } } }); // housekeeping
 }
 
-/** Takes the lock for a change (or renews it when it is already mine / I was let in). `ok: false` = somebody else is editing. */
+/** Takes the lock for a change (a fallback for a page that did not press "Start editing"; or renews it when it is already mine / I was let in). `ok: false` = somebody else is editing. */
 export async function acquireForWrite(projectId: string, userId: string): Promise<{ ok: true } | { ok: false; status: LockStatus }> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const lock = await prisma.projectLock.findUnique({ where: { projectId } });
@@ -93,7 +93,7 @@ export async function acquireForWrite(projectId: string, userId: string): Promis
   return { ok: false, status: await getStatus(projectId, userId) };
 }
 
-/** The person opened the project: its editor if nobody holds it, otherwise a viewer. Returns the standing. */
+/** The person pressed "Start editing": its editor if nobody holds it, otherwise they keep looking. Returns the standing. */
 export async function claim(projectId: string, userId: string): Promise<LockStatus> {
   await touchViewer(projectId, userId);
   await acquireForWrite(projectId, userId); // refused = somebody else holds it: the person just looks

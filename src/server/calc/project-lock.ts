@@ -1,6 +1,6 @@
 // Who may change a project right now; the rules here, no database.
 //
-//   free    nobody holds it                                  -> opening the project (or the first change) takes it
+//   free    nobody holds it                                  -> "Start editing" (or the first change) takes it
 //   mine    I hold it: I am the project's editor ("admin")   -> I may change things, and let others edit with me
 //   editor  somebody holds it and let me edit with them      -> I may change things too
 //   other   somebody holds it and I was not let in           -> I can only look; every change is refused until it is free
