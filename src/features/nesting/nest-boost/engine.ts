@@ -1499,6 +1499,17 @@ function mask(S: Settings, rc: MaskCache, g: Group, rot: number): Mask {
         if (r > maxR) maxR = r;
       }
   if (maxC < 0) { minC = maxC = minR = maxR = 0; }
+  // The cells are checked one after the other and the check stops at the first one that hits something already placed.
+  // In row order that first hit is usually thousands of cells in (long thin parts overlap their neighbour at the far end);
+  // in a fixed shuffled order it comes after a handful. The answer is the same (every cell is still checked), only sooner.
+  let seed = (o.length * 2654435761) >>> 0;
+  for (let i = o.length - 1; i > 0; i--) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    const t = o[i];
+    o[i] = o[j];
+    o[j] = t;
+  }
   const m: Mask = { mw, mh, pad, minC, maxC, minR, maxR, off: Int32Array.from(o) };
   rc.set(k, m);
   return m;
@@ -1684,6 +1695,8 @@ export interface OptimizeOptions {
   shouldStop: () => boolean;
   onBest: (res: OptResult) => void;
   onStatus: (text: string) => void;
+  /** Overall progress, 0..1: by lot (material + thickness) and by the time budget of the search inside each lot. Never reaches 1 before the end. */
+  onProgress?: (fraction: number) => void;
 }
 
 /**
@@ -1780,6 +1793,16 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
       return { th: +k.slice(0, i), material: k.slice(i + 1) };
     })
     .sort((a, b) => a.th - b.th || a.material.localeCompare(b.material));
+  // Progress: the search of each lot runs for its share of `timeSec` (at least one full attempt, which can take longer);
+  // while the first attempt is still running its length is estimated from how many parts it has placed so far.
+  let lotNo = 0;
+  const report = (stage: number, stages: number, frac: number) =>
+    o.onProgress?.(Math.min(0.99, Math.max(0, (lotNo + (stage + Math.min(1, Math.max(0, frac))) / stages) / lots.length)));
+  const searchFrac = (t0: number, lim: number, k: number, d: number, total: number) => {
+    const elapsed = performance.now() - t0;
+    const estimate = k === 0 && total > 0 && d / total > 0.02 ? elapsed / (d / total) : 0;
+    return elapsed / Math.max(lim, estimate, 1);
+  };
   const done: Sheet[] = []; // new sheets of the lots already finished
   const dun: Group[] = [];
   const replaced = new Map<number, Sheet>(); // base sheet index -> same sheet with the new parts added
@@ -1811,7 +1834,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
     const active = stages.filter((x) => x.cap > 0);
     const lbl = material ? `${material} • ${th || "?"} mm` : `${th || "?"} mm`;
     let rem = lot.slice();
-    for (const st of active) {
+    for (const [si, st] of active.entries()) {
       if (!rem.length || o.shouldStop()) break;
       const Ss = st.S;
       const stamp = (sh: Sheet) => {
@@ -1860,9 +1883,13 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
               rr = pick === 0 ? R : pick === 1 ? R.filter((a) => a % 90 === 0) : R.slice().sort(() => Math.random() - 0.5);
             }
           }
-          const r = await attempt(Ss, rc2, ord, rr, o.shouldStop, [], cap, (d, t) => o.onStatus(`${lbl} • iteration ${it + 1} • placing ${d}/${t} parts`));
+          const r = await attempt(Ss, rc2, ord, rr, o.shouldStop, [], cap, (d, t) => {
+            o.onStatus(`${lbl} • iteration ${it + 1} • placing ${d}/${t} parts`);
+            report(si, active.length, searchFrac(t0, lim, k, d, t));
+          });
           k++;
           it++;
+          report(si, active.length, searchFrac(t0, lim, k, 0, 0));
           r.sheets.forEach(stamp);
           // after Stop, a finished attempt never replaces the best one, but if there is none yet the partial one is kept
           if ((!o.shouldStop() || !best) && (!best || r.sc < best.sc)) {
@@ -1877,6 +1904,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
           next.push(...best.un);
         } else next.push(...cand);
       } else next.push(...cand);
+      report(si, active.length, 1);
       rem = next;
     }
     if (rem.length) {
@@ -1892,7 +1920,9 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
     }
   };
 
-  for (const { th, material } of lots) {
+  for (const [lotIndex, { th, material }] of lots.entries()) {
+    lotNo = lotIndex;
+    report(0, 1, 0);
     const lot = items.filter((g) => (g.th || 0) === th && (g.material || "") === material);
     const list = o.sources?.length ? sourcesForLot(o.sources, th, material) : [];
     if (list.length) {
@@ -1943,9 +1973,13 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
         }
       }
       const lbl0 = material ? `${material} • ${th || "?"} mm` : `${th || "?"} mm`;
-      const r = await attempt(S, rc, ord, rr, o.shouldStop, seeds, Infinity, (d, t) => o.onStatus(`${lbl0} • iteration ${it + 1} • placing ${d}/${t} parts`));
+      const r = await attempt(S, rc, ord, rr, o.shouldStop, seeds, Infinity, (d, t) => {
+        o.onStatus(`${lbl0} • iteration ${it + 1} • placing ${d}/${t} parts`);
+        report(0, 1, searchFrac(t0, lim, k, d, t));
+      });
       k++;
       it++;
+      report(0, 1, searchFrac(t0, lim, k, 0, 0));
       r.sheets.forEach((x) => {
         x.th = th;
         x.material = material;
@@ -1965,6 +1999,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
   }
   const out = cur(null);
   out.sheets.forEach((s) => delete s.grid);
+  o.onProgress?.(1);
   return out;
 }
 

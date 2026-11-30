@@ -12,6 +12,8 @@ export interface SaveConflict {
   /** it was this same person (another tab, or the Part List / BOQ writing into the nest) */
   byMe: boolean;
   at: string | null;
+  /** the project is locked by somebody else (not just a newer copy) */
+  locked?: boolean;
 }
 
 interface Options {
@@ -97,6 +99,16 @@ export function useNestingAutosave(opts: Options) {
         body,
         keepalive: keepalive && body.length < 60000,
       });
+      if (res.status === 423) {
+        // Somebody else is editing this project, so nothing may be saved. A tab that only looks (no change since it loaded)
+        // just reloads; a tab where the person changed something keeps those edits aside and says so.
+        const info = (await res.json().catch(() => null)) as { holder?: { name?: string } | null } | null;
+        const realEdit = lastEditAt.current > loadedAt.current;
+        if (realEdit) mine.current = data;
+        await reload(pid);
+        if (realEdit) setConflict({ by: info?.holder?.name ?? null, byMe: false, at: null, locked: true });
+        return;
+      }
       if (res.status === 409) {
         // The server copy is newer (somebody saved, or a quantity was synced from the BOQ): take it instead of overwriting it —
         // but keep this person's unsaved edits aside, so they are not lost without a word ("Restore my edits").
@@ -225,6 +237,15 @@ export function AutosaveBadge({ state, savedAt, projectLabel, conflict, onKeepMi
   if (conflict) {
     const at = conflict.at ? new Date(conflict.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
     const who = conflict.byMe ? "This nest was changed from another tab or the Part List" : `${conflict.by ?? "Someone"} saved a newer version`;
+    if (conflict.locked) {
+      return (
+        <div role="alert" className="flex max-w-xl flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-900 dark:text-red-200">
+          <span>{conflict.by ?? "Someone"} is editing this project, so your latest changes were not saved and the nest was reloaded.</span>
+          {onKeepMine && <button type="button" onClick={onKeepMine} className="font-semibold underline underline-offset-2">Try to restore my edits</button>}
+          {onDismiss && <button type="button" onClick={onDismiss} className="text-muted-foreground underline underline-offset-2">Dismiss</button>}
+        </div>
+      );
+    }
     return (
       <div role="alert" className="flex max-w-xl flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200">
         <span>{who}{at ? ` at ${at}` : ""}, so it was reloaded. Your latest edits were not saved.</span>

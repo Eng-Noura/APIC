@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
 import { prisma } from "@/server/db/client";
+import { requireProjectEdit } from "@/server/api/project-guard";
 import { getWorkspace, getWorkspaceVersion, saveWorkspace, type WorkspaceKind } from "@/server/services/nesting-workspace.service";
 import { getHistoryData, saveHistoryData } from "@/server/services/nesting-history.service";
 import { applyNestSideEffects, overlayForRead, splitRemovals } from "@/server/services/nest-link.service";
@@ -43,6 +44,8 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ ok: true, updatedAt: new Date().toISOString() });
   }
   const userId = session!.user.id;
+  const locked = await requireProjectEdit(projectId, userId); // somebody else is editing this project: nothing is saved
+  if (locked) return locked;
   const baseVersion = Number.isInteger(body?.baseVersion) ? (body.baseVersion as number) : undefined;
   // The tool lists the parts the person removed (`removedIds`); they leave the snapshot and are deleted from the Part List below.
   const { data, ids: removedIds } = splitRemovals(body.data);

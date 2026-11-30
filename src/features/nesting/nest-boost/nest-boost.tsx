@@ -29,6 +29,7 @@ import type { Plan } from "../segmentation/planner";
 import { decodeSnapshot, encodeSnapshot } from "./persist";
 import { AutosaveBadge, useNestingAutosave } from "../use-nesting-autosave";
 import { PresenceBanner, useNestPresence } from "../use-nest-presence";
+import { OptimizeProgress } from "./optimize-progress";
 import {
   addFileParts,
   addManualPart,
@@ -1413,6 +1414,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
   });
   const [running, setRunning] = React.useState(false);
   const [status, setStatus] = React.useState("");
+  const [progress, setProgress] = React.useState(0); // 0..1 of the run in progress (the pop-up)
   // Layout only: which tab of the left rail / of the lower panel is open (every tab stays mounted)
   const [railTab, setRailTab] = React.useState<"import" | "settings">("import");
   const [mainTab, setMainTab] = React.useState<"parts" | "saved">("parts");
@@ -2365,6 +2367,11 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     bump();
     setRunning(true);
     setStatus("");
+    setProgress(0);
+    let lastProgressAt = 0;
+    // The optimiser reports progress every ~40 ms; showing each one re-renders this whole page 25 times a second, which is
+    // what makes a big nest feel frozen. Show at most about four a second.
+    let lastStatusAt = 0;
     const res = await runOptimize(only?.groups ?? groupsRef.current, {
       S,
       pair: c.pair,
@@ -2380,8 +2387,19 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
         setResS(S);
         setResult(r);
       },
+      onProgress: (f) => {
+        const now = performance.now();
+        if (my === runRef.current && (now - lastProgressAt >= 250 || f >= 1)) {
+          lastProgressAt = now;
+          setProgress(f);
+        }
+      },
       onStatus: (t) => {
-        if (my === runRef.current) setStatus(t);
+        const now = performance.now();
+        if (my === runRef.current && now - lastStatusAt >= 250) {
+          lastStatusAt = now;
+          setStatus(t);
+        }
       },
     });
     if (my !== runRef.current) return;
@@ -3222,14 +3240,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
 
         <div className="min-w-0 space-y-4">
           <Panel title="Nesting preview" meta={result?.sheets.length ? `${result.sheets.length} sheet(s)` : undefined}>
-          {running && (
-            <div className="mb-3 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 p-2 text-xs" role="status">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
-              <span className="font-semibold">Optimizing…</span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">{status}</span>
-              <Button variant="secondary" size="sm" className="h-7" onClick={() => (stopRef.current = true)}>Stop</Button>
-            </div>
-          )}
+          <OptimizeProgress open={running} fraction={progress} status={status} onStop={() => (stopRef.current = true)} />
           {groups.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-2">
               <span className="text-xs font-semibold">Manual nesting</span>

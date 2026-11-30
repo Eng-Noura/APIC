@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit } from "@/server/api/project-guard";
 import { partGroupSchema } from "@/server/validators/part-group";
 import { createGroup, getBoq, PartGroupError } from "@/server/services/part-group.service";
 
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest) {
   if (res) return res;
   const parsed = partGroupSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  const locked = await requireProjectEdit(parsed.data.projectId, session!.user.id);
+  if (locked) return locked;
   try {
     return NextResponse.json(await createGroup(parsed.data, session!.user.id), { status: 201 });
   } catch (e) { return fail(e); }

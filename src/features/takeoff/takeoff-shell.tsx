@@ -3,6 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { TakeoffProjectProvider } from "./project-context";
+import { ProjectLockBanner, ProjectLockProvider } from "./project-lock";
 import { WorkspaceBar } from "./workspace-bar";
 import { ProjectGate } from "./project-gate";
 
@@ -91,10 +92,13 @@ export function TakeoffShell({
 }) {
   return (
     <TakeoffProjectProvider>
-      <div className="space-y-6">
-        <TakeoffTopBar showScrap={showScrap} showPricing={showPricing} />
-        <ProjectGate>{children}</ProjectGate>
-      </div>
+      <ProjectLockProvider>
+        <div className="space-y-6">
+          <TakeoffTopBar showScrap={showScrap} showPricing={showPricing} />
+          <ProjectLockBanner />
+          <ProjectGate>{children}</ProjectGate>
+        </div>
+      </ProjectLockProvider>
     </TakeoffProjectProvider>
   );
 }

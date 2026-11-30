@@ -14,6 +14,7 @@ import { BoqPanel } from "./boq-panel";
 import { TrashDialog } from "./trash-dialog";
 import { ActivityDialog } from "./activity-dialog";
 import { useUndoRedo } from "./use-undo-redo";
+import { useProjectLock } from "./project-lock";
 import { GroupingsPanel } from "./groupings-panel";
 import type { GroupingsData } from "@/server/services/part-grouping.service";
 import { sideAreas } from "./side-areas";
@@ -41,7 +42,11 @@ const PART_TYPE_LABEL: Record<PartType, string> = {
   ACCESSORY: "Accessory",
 };
 
-export function TakeoffView({ canCreate, canDelete }: { canCreate: boolean; canDelete: boolean }) {
+export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { canCreate: boolean; canDelete: boolean }) {
+  // somebody else is editing this project: the Part List is for looking only (the server refuses changes too)
+  const { readOnly } = useProjectLock();
+  const canCreate = mayCreate && !readOnly;
+  const canDelete = mayDelete && !readOnly;
   const { projects, projectId, setProjectId } = useTakeoffProject();
   const [drawings, setDrawings] = React.useState<TakeoffDrawingRow[]>([]);
   const [loading, setLoading] = React.useState(false);

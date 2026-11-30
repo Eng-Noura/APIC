@@ -176,6 +176,7 @@ model Project {
   trashedParts TakeoffPartTrash[]
   takeoffUndo  TakeoffUndo[]
   nestingPresence NestingPresence[]
+  editLock     ProjectLock?
 
   @@map("projects")
 }
@@ -348,6 +349,22 @@ model TakeoffUndo {
 
   @@index([projectId, userId, createdAt])
   @@map("takeoff_undo")
+}
+
+// One person edits a project at a time. The lock is taken by the first change (not by opening the project), kept alive
+// by the open page, and released when the page closes, after 15 minutes without a change, or by a manager.
+// While somebody else holds it, every change to the project's Part List and nests is refused (HTTP 423).
+// See project-lock.service.ts.
+model ProjectLock {
+  id          String   @id @default(cuid())
+  projectId   String   @unique
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId      String
+  acquiredAt  DateTime @default(now())
+  lastBeatAt  DateTime @default(now()) // the holder's open page checks in
+  lastWriteAt DateTime @default(now()) // the holder's last change
+
+  @@map("project_locks")
 }
 
 // Who has a project's 2D / 1D nest open right now (a heartbeat every ~10 s), so people see each other and

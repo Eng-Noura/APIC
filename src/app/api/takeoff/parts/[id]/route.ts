@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit, projectOf } from "@/server/api/project-guard";
 import { takeoffPartSchema } from "@/server/validators/takeoff";
 import { deletePart, updatePart } from "@/server/services/takeoff.service";
 
@@ -9,6 +10,8 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   const { session, res } = await requirePermission("takeoff.edit");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.part(id), session!.user.id);
+  if (locked) return locked;
 
   const body = await req.json();
   const parsed = takeoffPartSchema.safeParse(body);
@@ -22,6 +25,8 @@ export async function DELETE(_req: NextRequest, { params }: Ctx) {
   const { session, res } = await requirePermission("takeoff.delete");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.part(id), session!.user.id);
+  if (locked) return locked;
   try {
     const { trashId, undoId } = await deletePart(id, session!.user.id);
     // `undoId` = the Ctrl+Z step of this delete (the toast's "Undo"); `trashId` = the copy kept in the Trash

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit, projectOf } from "@/server/api/project-guard";
 import { importDxfParts } from "@/server/services/dxf-import.service";
 
 // A DXF is always a plate, so there is no part type here.
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { session, res } = await requirePermission("takeoff.create");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.drawing(id), session!.user.id);
+  if (locked) return locked;
 
   const form = await req.formData();
   const file = form.get("file") as File | null;

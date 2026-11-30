@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit, projectOf } from "@/server/api/project-guard";
 import { restoreFromTrash, TrashError } from "@/server/services/part-trash.service";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -9,6 +10,8 @@ export async function POST(_req: NextRequest, { params }: Ctx) {
   const { session, res } = await requirePermission("takeoff.edit");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.trash(id), session!.user.id);
+  if (locked) return locked;
   try {
     const part = await restoreFromTrash(id, session!.user.id);
     return NextResponse.json({ ok: true, id: part.id });

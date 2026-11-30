@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit } from "@/server/api/project-guard";
 import { applyUndoRedo, peekUndo, UndoError } from "@/server/services/part-undo.service";
 
 // What Ctrl+Z / Ctrl+Y would do for the signed-in person in a project (the toolbar shows the labels).
@@ -19,6 +20,8 @@ export async function POST(req: NextRequest) {
   if (typeof body?.projectId !== "string" || (body.direction !== "undo" && body.direction !== "redo")) {
     return NextResponse.json({ error: "projectId and direction (undo | redo) are required" }, { status: 400 });
   }
+  const locked = await requireProjectEdit(body.projectId, session!.user.id);
+  if (locked) return locked;
   try {
     const r = await applyUndoRedo(session!.user.id, body.projectId, body.direction, typeof body.entryId === "string" ? body.entryId : undefined);
     return NextResponse.json({ ok: true, ...r });

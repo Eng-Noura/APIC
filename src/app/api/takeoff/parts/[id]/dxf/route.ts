@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/server/api/guard";
+import { requireProjectEdit, projectOf } from "@/server/api/project-guard";
 import { prisma } from "@/server/db/client";
 import { saveAndParseDxf, deleteDxf } from "@/server/services/dxf.service";
 
@@ -22,6 +23,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { session, res } = await requirePermission("takeoff.edit");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.part(id), session!.user.id);
+  if (locked) return locked;
 
   const form = await req.formData();
   const file = form.get("file") as File | null;
@@ -42,6 +45,8 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const { session, res } = await requirePermission("takeoff.edit");
   if (res) return res;
   const { id } = await params;
+  const locked = await requireProjectEdit(await projectOf.part(id), session!.user.id);
+  if (locked) return locked;
   await deleteDxf(id, session!.user.id);
   return NextResponse.json({ ok: true });
 }

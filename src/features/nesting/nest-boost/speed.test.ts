@@ -99,3 +99,29 @@ describe("big quantities and Stop", () => {
     expect(placed + r.un.length).toBe(80); // nothing is lost
   });
 });
+
+describe("progress (the pop-up while a nest is optimised)", () => {
+  it("reports 0..1 over the run, climbs, never reaches 1 before the end, and ends on exactly 1", async () => {
+    patchDoc();
+    const thick = (g: Group): Group => ({ ...g, th: 8 });
+    const groups = [grp(1, 1200, 400, 12), grp(2, 800, 300, 20), thick(grp(3, 1000, 500, 10)), thick(grp(4, 600, 200, 15))]; // two lots: 5 mm and 8 mm
+    const seen: number[] = [];
+    await runOptimize(groups, opts({ timeSec: 0.4, onProgress: (f: number) => seen.push(f) }));
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.every((f) => f >= 0 && f <= 1)).toBe(true);
+    expect(seen[seen.length - 1]).toBe(1);
+    expect(Math.max(...seen.slice(0, -1))).toBeLessThan(1);
+    // each lot is half of the run: the second lot's reports are all past the halfway mark, the first lot's never are
+    const firstHalf = seen.slice(0, Math.floor(seen.length / 3));
+    expect(Math.max(...firstHalf)).toBeLessThanOrEqual(0.5 + 1e-9);
+    expect(seen[Math.floor(seen.length * 0.9)]).toBeGreaterThan(0.5);
+  });
+
+  it("a stopped run still ends with a final report", async () => {
+    patchDoc();
+    const seen: number[] = [];
+    let n = 0;
+    await runOptimize([grp(1, 1200, 400, 40)], opts({ timeSec: 5, shouldStop: () => ++n > 3, onProgress: (f: number) => seen.push(f) }));
+    expect(seen[seen.length - 1]).toBe(1);
+  });
+});
