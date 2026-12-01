@@ -173,11 +173,12 @@ export function buildExportModel(drawings: TakeoffDrawingRow[], lists: Lists | n
 }
 
 /** What the filters are, in words, for the header of the file. */
-export function describeFilters(f: PartFilters, lists: Lists | null): string {
+export function describeFilters(f: PartFilters, lists: Lists | null, drawings: { id: string; drawingNumber: string }[] = []): string {
   const bits: string[] = [];
+  if (f.drawing !== "ALL") bits.push(`Drawing: ${drawings.find((d) => d.id === f.drawing)?.drawingNumber ?? "?"}`);
   if (f.type !== "ALL") bits.push(`Type: ${TYPE_LABEL[f.type]}`);
   if (f.thickness.trim() !== "") bits.push(`Thk: ${f.thickness.trim()} mm`);
-  if (f.description.trim() !== "") bits.push(`Description contains "${f.description.trim()}"`);
+  if (f.description.trim() !== "") bits.push(`Search "${f.description.trim()}"`);
   if (f.side !== "ALL") bits.push(`Side: ${SIDE_LABEL[f.side]}`);
   if (f.assembly === UNASSIGNED) bits.push("No assembly");
   else if (f.assembly !== "ALL") {
@@ -192,6 +193,18 @@ export function describeFilters(f: PartFilters, lists: Lists | null): string {
     bits.push(`Work order: ${w ? `${w.code}${w.name ? ` — ${w.name}` : ""}` : "?"}`);
   }
   return bits.length ? `Filtered: ${bits.join(" · ")}` : "All parts (no filter)";
+}
+
+/** The Part List filters each of its three tables on its own: say which table each filter belongs to. */
+export function describeTabFilters(
+  byTab: { label: string; filters: PartFilters }[],
+  lists: Lists | null,
+  drawings: { id: string; drawingNumber: string }[] = [],
+): string {
+  const parts = byTab
+    .filter(({ filters }) => describeFilters(filters, lists, drawings) !== "All parts (no filter)")
+    .map(({ label, filters }) => `${label} — ${describeFilters(filters, lists, drawings).replace(/^Filtered: /, "")}`);
+  return parts.length ? `Filtered: ${parts.join(" | ")}` : "All parts (no filter)";
 }
 
 // ------------------------------------------------------------------------------------------------ CSV

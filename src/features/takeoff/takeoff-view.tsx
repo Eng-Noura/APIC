@@ -1,9 +1,7 @@
 "use client";
 import * as React from "react";
-import { Plus, Trash2, History, Undo2, Redo2, Ruler, FolderKanban, Layers, Filter, X, PackagePlus, RefreshCw, FileSpreadsheet, FileText } from "lucide-react";
+import { Plus, Trash2, History, Undo2, Redo2, Ruler, FolderKanban, PackagePlus, RefreshCw, FileSpreadsheet, FileText, ListTree, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { DrawingForm } from "./drawing-form";
@@ -11,6 +9,7 @@ import { NestingImportDialog } from "./nesting-import-dialog";
 import { Nesting1DImportDialog } from "./nesting-import-1d-dialog";
 import { PartsGrid } from "./parts-grid";
 import { BoqPanel } from "./boq-panel";
+import { DrawingsPanel } from "./drawings-panel";
 import { TrashDialog } from "./trash-dialog";
 import { ActivityDialog } from "./activity-dialog";
 import { useUndoRedo } from "./use-undo-redo";
@@ -18,12 +17,13 @@ import { useProjectLock } from "./project-lock";
 import { GroupingsPanel } from "./groupings-panel";
 import type { GroupingsData } from "@/server/services/part-grouping.service";
 import { sideAreas } from "./side-areas";
-import { buildExportModel, buildWorkbook, describeFilters, toCsv } from "./parts-export";
-import { UNASSIGNED, assemblyScope, dropStaleFilters, emptyFilters, filtersActive as hasActiveFilters, matchesFilters, type PartFilters } from "./part-filters";
+import { buildExportModel, buildWorkbook, describeTabFilters, toCsv } from "./parts-export";
+import { TABS, TAB_IDS, tabOf, type TabId } from "./part-table-model";
+import { assemblyScope, dropStaleFilters, emptyFilters, filtersActive as hasActiveFilters, matchesFilters, type PartFilters } from "./part-filters";
 import { autoImportNestParts, autoImportNestPieces } from "./nest-auto-import";
 import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE } from "./parts-csv";
 import { useTakeoffProject } from "./project-context";
-import type { TakeoffDrawingRow, TakeoffPartRow, PartType, PartSide } from "./types";
+import type { TakeoffDrawingRow } from "./types";
 import { toast } from "sonner";
 
 function fmt(n: number, digits = 2) {
@@ -34,14 +34,6 @@ function num(v: number | null | undefined): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
-const PART_TYPE_LABEL: Record<PartType, string> = {
-  PLATE: "Plate",
-  HOT_ROLLED: "Hot Rolled",
-  CONE: "Cone",
-  PIPE: "Pipe",
-  ACCESSORY: "Accessory",
-};
-
 export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { canCreate: boolean; canDelete: boolean }) {
   // somebody else is editing this project: the Part List is for looking only (the server refuses changes too)
   const { readOnly } = useProjectLock();
@@ -50,7 +42,8 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   const { projects, projectId, setProjectId } = useTakeoffProject();
   const [drawings, setDrawings] = React.useState<TakeoffDrawingRow[]>([]);
   const [loading, setLoading] = React.useState(false);
-  const [rawFilters, setFilters] = React.useState<PartFilters>(emptyFilters);
+  // each of the three tables has its own search and filters
+  const [rawFilters, setRawFilters] = React.useState<Record<TabId, PartFilters>>({ "2D": emptyFilters, "1D": emptyFilters, ACC: emptyFilters });
 
   const [drawingFormOpen, setDrawingFormOpen] = React.useState(false);
   // "Take parts from 2D Nesting": `key` changes on every opening so the popup always starts fresh
@@ -218,16 +211,19 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
     loadDrawings(projectId);
   }
 
-  // a filter on an assembly / scope / work order that was deleted meanwhile counts as "All"
-  const filters = React.useMemo(() => dropStaleFilters(rawFilters, groupings), [rawFilters, groupings]);
-  const filtersActive = hasActiveFilters(filters);
+  // a filter on an assembly / scope / work order / drawing that was deleted meanwhile counts as "All"
+  const filters = React.useMemo(
+    () => Object.fromEntries(TAB_IDS.map((t) => [t, dropStaleFilters(rawFilters[t], groupings, drawings)])) as Record<TabId, PartFilters>,
+    [rawFilters, groupings, drawings],
+  );
+  const filtersActive = TAB_IDS.some((t) => hasActiveFilters(filters[t]));
 
-  // Filtered view of every drawing — filters apply across the whole project, not just one drawing, so the totals
-  // above the list are those of exactly what is visible: no filter = every part, a filter = only the matching parts.
+  // Filtered view of every drawing: each part is judged by the filters of the table it belongs to, so the totals above the
+  // tables are those of exactly what is visible: no filter = every part, a filter = only the matching parts.
   const filteredDrawings = React.useMemo(() => {
     if (!filtersActive) return drawings;
-    const asmIds = assemblyScope(filters, groupings?.assemblies ?? []);
-    return drawings.map((d) => ({ ...d, parts: d.parts.filter((p) => matchesFilters(p, filters, asmIds)) }));
+    const asmIds = Object.fromEntries(TAB_IDS.map((t) => [t, assemblyScope(filters[t], groupings?.assemblies ?? [])])) as Record<TabId, Set<string> | null>;
+    return drawings.map((d) => ({ ...d, parts: d.parts.filter((p) => { const t = tabOf(p); return matchesFilters(p, filters[t], asmIds[t], d.id); }) }));
   }, [drawings, filters, filtersActive, groupings]);
 
   const allVisibleParts = React.useMemo(
@@ -265,7 +261,7 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
         const ExcelJS = (await import("exceljs")).default;
         const wb = buildWorkbook(ExcelJS, model, {
           title: `Part List — ${selectedProject ? `${selectedProject.number} ${selectedProject.name}` : "project"}`,
-          filter: describeFilters(filters, groupings),
+          filter: describeTabFilters(TABS.map((t) => ({ label: t.title, filters: filters[t.id] })), groupings, drawings),
           date: day,
         });
         const buf = await wb.xlsx.writeBuffer();
@@ -278,153 +274,91 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
     }
   }
 
+  // the project-level buttons (unchanged: they work on the whole project, not on one table)
+  const actions = canCreate ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" onClick={syncWithNest} disabled={!projectId || syncing} title="Bring quantity changes made in the 2D and 1D nests into this list and show what still differs">
+        <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} /> Sync with nest
+      </Button>
+      <Button
+        variant="outline"
+        onClick={() => setNestImport((n) => ({ open: true, key: n.key + 1 }))}
+        disabled={!projectId}
+        title="Turn the parts of a nest (this project's, or one from your history) into plates of this project"
+      >
+        <PackagePlus className="h-4 w-4" /> Take parts from 2D Nesting
+      </Button>
+      <Button
+        variant="outline"
+        onClick={() => setNestImport1D((n) => ({ open: true, key: n.key + 1 }))}
+        disabled={!projectId}
+        title="Turn the pieces of a 1D nest (this project's, or one from your history) into profile / pipe parts of this project"
+      >
+        <PackagePlus className="h-4 w-4" /> Take parts from 1D Nesting
+      </Button>
+      <Button variant="outline" size="icon" onClick={history.undo} disabled={!history.peek.undo || history.working} aria-label="Undo"
+        title={history.peek.undo ? `Undo: ${history.peek.undo.label} (Ctrl+Z)` : "Nothing to undo"}>
+        <Undo2 className="h-4 w-4" />
+      </Button>
+      <Button variant="outline" size="icon" onClick={history.redo} disabled={!history.peek.redo || history.working} aria-label="Redo"
+        title={history.peek.redo ? `Redo: ${history.peek.redo.label} (Ctrl+Y)` : "Nothing to redo"}>
+        <Redo2 className="h-4 w-4" />
+      </Button>
+      <Button variant="outline" onClick={() => setActivityOpen(true)} disabled={!projectId} title="Who added, changed or deleted what in this Part List, and when">
+        <History className="h-4 w-4" /> Activity
+      </Button>
+      <Button variant="outline" onClick={() => setTrashOpen(true)} disabled={!projectId} title="Deleted parts are kept for 30 days — restore one from here">
+        <Trash2 className="h-4 w-4" /> Trash
+      </Button>
+      {!drawings.some((d) => d.drawingNumber === ACCESSORIES_DRAWING) && (
+        <Button
+          variant="outline"
+          onClick={addAccessoriesSection}
+          disabled={!projectId || addingAcc}
+          title="Create the ACCESSORIES section for bolts, nuts, washers and other bought-out items (like NESTING and NESTING-1D)"
+        >
+          <Plus className="h-4 w-4" /> Add Accessories section
+        </Button>
+      )}
+      <Button variant="outline" onClick={() => setDrawingFormOpen(true)} disabled={!projectId}>
+        <Plus className="h-4 w-4" /> Add Drawing
+      </Button>
+    </div>
+  ) : null;
+
+  const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const stat = (label: string, value: React.ReactNode) => (
+    <div className="min-w-[7rem]">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-base font-semibold tabular-nums text-foreground">{value}</p>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      {canCreate && (
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" onClick={syncWithNest} disabled={!projectId || syncing} title="Bring quantity changes made in the 2D and 1D nests into this list and show what still differs">
-            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} /> Sync with nest
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setNestImport((n) => ({ open: true, key: n.key + 1 }))}
-            disabled={!projectId}
-            title="Turn the parts of a nest (this project's, or one from your history) into plates of this project"
-          >
-            <PackagePlus className="h-4 w-4" /> Take parts from 2D Nesting
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setNestImport1D((n) => ({ open: true, key: n.key + 1 }))}
-            disabled={!projectId}
-            title="Turn the pieces of a 1D nest (this project's, or one from your history) into profile / pipe parts of this project"
-          >
-            <PackagePlus className="h-4 w-4" /> Take parts from 1D Nesting
-          </Button>
-          <Button variant="outline" size="icon" onClick={history.undo} disabled={!history.peek.undo || history.working} aria-label="Undo"
-            title={history.peek.undo ? `Undo: ${history.peek.undo.label} (Ctrl+Z)` : "Nothing to undo"}>
-            <Undo2 className="h-4 w-4" />
-          </Button>
-          <Button variant="outline" size="icon" onClick={history.redo} disabled={!history.peek.redo || history.working} aria-label="Redo"
-            title={history.peek.redo ? `Redo: ${history.peek.redo.label} (Ctrl+Y)` : "Nothing to redo"}>
-            <Redo2 className="h-4 w-4" />
-          </Button>
-          <Button variant="outline" onClick={() => setActivityOpen(true)} disabled={!projectId} title="Who added, changed or deleted what in this Part List, and when">
-            <History className="h-4 w-4" /> Activity
-          </Button>
-          <Button variant="outline" onClick={() => setTrashOpen(true)} disabled={!projectId} title="Deleted parts are kept for 30 days — restore one from here">
-            <Trash2 className="h-4 w-4" /> Trash
-          </Button>
-          {!drawings.some((d) => d.drawingNumber === ACCESSORIES_DRAWING) && (
-            <Button
-              variant="outline"
-              onClick={addAccessoriesSection}
-              disabled={!projectId || addingAcc}
-              title="Create the ACCESSORIES section for bolts, nuts, washers and other bought-out items (like NESTING and NESTING-1D)"
-            >
-              <Plus className="h-4 w-4" /> Add Accessories section
-            </Button>
-          )}
-          <Button onClick={() => setDrawingFormOpen(true)} disabled={!projectId}>
-            <Plus className="h-4 w-4" /> Add Drawing
-          </Button>
-        </div>
-      )}
-
-      {projectId && drawings.length > 0 && (
-        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex items-center gap-1.5 pb-2 text-xs font-medium text-muted-foreground">
-              <Filter className="h-3.5 w-3.5" /> Filter (all drawings)
-            </div>
-            <div className="w-36 space-y-1">
-              <label className="block text-xs text-muted-foreground">Type</label>
-              <Select value={filters.type} onValueChange={(v) => setFilters((f) => ({ ...f, type: v as PartFilters["type"] }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All types</SelectItem>
-                  {(Object.keys(PART_TYPE_LABEL) as PartType[]).map((pt) => (
-                    <SelectItem key={pt} value={pt}>{PART_TYPE_LABEL[pt]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-28 space-y-1">
-              <label className="block text-xs text-muted-foreground">Thk (mm)</label>
-              <Input type="number" step="any" placeholder="Any" value={filters.thickness} onChange={(e) => setFilters((f) => ({ ...f, thickness: e.target.value }))} />
-            </div>
-            <div className="w-56 space-y-1">
-              <label className="block text-xs text-muted-foreground">Description</label>
-              <Input placeholder="Search description…" value={filters.description} onChange={(e) => setFilters((f) => ({ ...f, description: e.target.value }))} />
-            </div>
-            <div className="w-36 space-y-1">
-              <label className="block text-xs text-muted-foreground">Side</label>
-              <Select value={filters.side} onValueChange={(v) => setFilters((f) => ({ ...f, side: v as PartFilters["side"] }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All sides</SelectItem>
-                  <SelectItem value="EXTERNAL">External</SelectItem>
-                  <SelectItem value="INTERNAL">Internal</SelectItem>
-                  <SelectItem value="BOTH">Both</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {groupings && (
-              <>
-                <div className="w-44 space-y-1">
-                  <label className="block text-xs text-muted-foreground">Assembly</label>
-                  <Select value={filters.assembly} onValueChange={(v) => setFilters((f) => ({ ...f, assembly: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">All assemblies</SelectItem>
-                      <SelectItem value={UNASSIGNED}>No assembly</SelectItem>
-                      {groupings.assemblies.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>{a.code}{a.name ? ` — ${a.name}` : ""}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-44 space-y-1">
-                  <label className="block text-xs text-muted-foreground">Scope</label>
-                  <Select value={filters.scope} onValueChange={(v) => setFilters((f) => ({ ...f, scope: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">All scopes</SelectItem>
-                      <SelectItem value={UNASSIGNED}>No scope</SelectItem>
-                      {groupings.scopes.map((sc) => (
-                        <SelectItem key={sc.id} value={sc.id}>{sc.description}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-44 space-y-1">
-                  <label className="block text-xs text-muted-foreground">Work order</label>
-                  <Select value={filters.workOrder} onValueChange={(v) => setFilters((f) => ({ ...f, workOrder: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">All work orders</SelectItem>
-                      <SelectItem value={UNASSIGNED}>No work order</SelectItem>
-                      {groupings.workOrders.map((w) => (
-                        <SelectItem key={w.id} value={w.id}>{w.code}{w.name ? ` — ${w.name}` : ""}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-            {filtersActive && (
-              <Button size="sm" variant="ghost" onClick={() => setFilters(emptyFilters)}>
-                <X className="h-3.5 w-3.5" /> Clear
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-x-8 gap-y-1 border-t border-border pt-3 text-sm">
-            <span>Parts: <span className="font-semibold text-foreground">{allVisibleParts.length}{filtersActive ? ` of ${totalPartCount}` : ""}</span></span>
-            <span>Total Weight: <span className="font-semibold text-primary">{fmt(grandTotalWeight, 1)} kg</span></span>
-            <span>Total Area: <span className="font-semibold text-foreground">{fmt(grandTotalArea, 3)} m²</span></span>
-            <span>Total External: <span className="font-semibold text-foreground">{fmt(grandExternalArea, 3)} m²</span></span>
-            <span>Total Internal: <span className="font-semibold text-foreground">{fmt(grandInternalArea, 3)} m²</span></span>
+      {!projectId ? (
+        <EmptyState icon={<FolderKanban className="h-5 w-5" />} title="No project selected" description="Choose a project above to see its material take-off data." />
+      ) : loading ? (
+        <div className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">Loading…</div>
+      ) : drawings.length === 0 ? (
+        <>
+          {actions}
+          <EmptyState
+            icon={<Ruler className="h-5 w-5" />}
+            title="No drawings yet"
+            description={`Add the first fabrication drawing for ${selectedProject?.number ?? "this project"} to start entering parts.`}
+            action={canCreate ? <Button onClick={() => setDrawingFormOpen(true)}><Plus className="h-4 w-4" /> Add Drawing</Button> : undefined}
+          />
+        </>
+      ) : (
+        <>
+          {/* what the three tables hold together (follows each table's filters; no filter = every part) */}
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-xl border border-border bg-card px-5 py-4">
+            {stat("Total Parts", <>{allVisibleParts.length}{filtersActive ? <span className="text-sm font-normal text-muted-foreground"> of {totalPartCount}</span> : null}</>)}
+            {stat("Total Weight", <span className="text-primary">{fmt(grandTotalWeight, 1)} kg</span>)}
+            {stat("Total Area", <>{fmt(grandTotalArea, 3)} m²</>)}
+            {stat("Total External", <>{fmt(grandExternalArea, 3)} m²</>)}
+            {stat("Total Internal", <>{fmt(grandInternalArea, 3)} m²</>)}
             <span className="ml-auto flex gap-2">
               <Button size="sm" variant="outline" disabled={exporting || allVisibleParts.length === 0} onClick={() => exportParts("xlsx")} title={filtersActive ? "Export the filtered parts, grouped by assembly, to Excel" : "Export all parts, grouped by assembly, to Excel"}>
                 <FileSpreadsheet className="h-3.5 w-3.5 text-green-600" /> Excel
@@ -434,88 +368,66 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
               </Button>
             </span>
           </div>
-        </div>
-      )}
 
-      {!projectId ? (
-        <EmptyState icon={<FolderKanban className="h-5 w-5" />} title="No project selected" description="Choose a project above to see its material take-off data." />
-      ) : loading ? (
-        <div className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">Loading…</div>
-      ) : drawings.length === 0 ? (
-        <EmptyState
-          icon={<Ruler className="h-5 w-5" />}
-          title="No drawings yet"
-          description={`Add the first fabrication drawing for ${selectedProject?.number ?? "this project"} to start entering parts.`}
-          action={canCreate ? <Button onClick={() => setDrawingFormOpen(true)}><Plus className="h-4 w-4" /> Add Drawing</Button> : undefined}
-        />
-      ) : (
-        <div className="space-y-6">
-          {filteredDrawings.map((drawing) => {
-            if (filtersActive && drawing.parts.length === 0) return null;
-            const totalArea = drawing.parts.reduce((s, p) => s + num(p.totalArea), 0);
-            const totalWeight = drawing.parts.reduce((s, p) => s + num(p.weightKg), 0);
-            const totalPaintArea = drawing.parts.reduce((s, p) => s + num(p.paintAreaSqm), 0);
-            const scrapRows = drawing.parts.filter((p) => typeof p.scrapKg === "number");
-            const totalScrap = scrapRows.length > 0 ? scrapRows.reduce((s, p) => s + num(p.scrapKg), 0) : null;
-            const variance = drawing.weightFromDwg != null ? totalWeight - drawing.weightFromDwg : null;
-
-            return (
-              <div key={drawing.id} className="overflow-hidden rounded-xl border border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <Layers className="h-4 w-4 text-muted-foreground" />
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">{drawing.drawingNumber} — {drawing.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        Total Area: <span className="font-medium text-foreground">{fmt(totalArea, 3)} m²</span>
-                        {"  ·  "}Paint Area: <span className="font-medium text-foreground">{fmt(totalPaintArea, 3)} m²</span>
-                        {"  ·  "}Total Weight: <span className="font-medium text-foreground">{fmt(totalWeight, 1)} kg</span>
-                        {totalScrap !== null && (
-                          <>
-                            {"  ·  "}Scrap: <span className="font-medium text-amber-600">{fmt(totalScrap, 1)} kg</span>
-                          </>
-                        )}
-                        {variance !== null && (
-                          <>
-                            {"  ·  "}vs. Drawing: <span className={variance === 0 ? "text-foreground" : variance > 0 ? "text-destructive" : "text-emerald-600"}>
-                              {variance > 0 ? "+" : ""}{fmt(variance, 1)} kg
-                            </span>
-                          </>
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                  {/* the drawings that hold the nests' parts (NESTING / NESTING-1D) are not deleted as a whole: remove parts one by one */}
-                  {canDelete && !drawing.parts.some((p) => p.nestKind) && (
-                    <Button size="icon" variant="ghost" onClick={() => setDeletingDrawing(drawing)}>
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  )}
+          <PartsGrid
+            projectId={projectId}
+            drawings={drawings}
+            filteredDrawings={filteredDrawings}
+            filters={filters}
+            onFiltersChange={(tab, f) => setRawFilters((cur) => ({ ...cur, [tab]: f }))}
+            canCreate={canCreate}
+            canDelete={canDelete}
+            onChanged={() => loadDrawings(projectId)}
+            groupings={groupings}
+            onGroupingsChanged={() => void loadGroupings(projectId)}
+            header={
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground">Part List</h2>
+                  <p className="text-sm text-muted-foreground">Manage and organize all parts in your project</p>
                 </div>
-
-                <PartsGrid
-                  drawingId={drawing.id}
-                  projectId={projectId}
-                  parts={drawing.parts}
-                  canCreate={canCreate}
-                  canDelete={canDelete}
-                  onChanged={() => loadDrawings(projectId)}
-                  groupings={groupings}
-                  onGroupingsChanged={() => void loadGroupings(projectId)}
-                  accessoriesDefault={drawing.drawingNumber === ACCESSORIES_DRAWING}
-                />
+                {actions}
               </div>
-            );
-          })}
+            }
+          />
+
+          <DrawingsPanel drawings={drawings} canDelete={canDelete} onDelete={setDeletingDrawing} />
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary"><ListTree className="h-5 w-5" /></span>
+                <div>
+                  <p className="text-sm font-semibold">Assemblies</p>
+                  <p className="text-sm text-muted-foreground">{groupings ? `${groupings.assemblies.length} assembl${groupings.assemblies.length === 1 ? "y" : "ies"}` : "—"}</p>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => scrollTo("part-list-assemblies")}>View all</Button>
+            </div>
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary"><Target className="h-5 w-5" /></span>
+                <div>
+                  <p className="text-sm font-semibold">Scopes &amp; Work Orders</p>
+                  <p className="text-sm text-muted-foreground">{groupings ? `${groupings.scopes.length} scope${groupings.scopes.length === 1 ? "" : "s"} · ${groupings.workOrders.length} work order${groupings.workOrders.length === 1 ? "" : "s"}` : "—"}</p>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => scrollTo("part-list-groupings")}>View all</Button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {projectId && drawings.length > 0 && (
+        <div id="part-list-assemblies" className="scroll-mt-20">
+          <BoqPanel projectId={projectId} drawings={drawings} canCreate={canCreate} canDelete={canDelete} refreshKey={drawings} onChanged={() => loadDrawings(projectId)} />
         </div>
       )}
 
       {projectId && drawings.length > 0 && (
-        <BoqPanel projectId={projectId} drawings={drawings} canCreate={canCreate} canDelete={canDelete} refreshKey={drawings} onChanged={() => loadDrawings(projectId)} />
-      )}
-
-      {projectId && drawings.length > 0 && (
-        <GroupingsPanel projectId={projectId} data={groupings} canCreate={canCreate} canDelete={canDelete} onChanged={() => { void loadGroupings(projectId); loadDrawings(projectId); }} />
+        <div id="part-list-groupings" className="scroll-mt-20">
+          <GroupingsPanel projectId={projectId} data={groupings} canCreate={canCreate} canDelete={canDelete} onChanged={() => { void loadGroupings(projectId); loadDrawings(projectId); }} />
+        </div>
       )}
 
       {projectId && canCreate && (

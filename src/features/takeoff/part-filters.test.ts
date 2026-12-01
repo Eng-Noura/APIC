@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { UNASSIGNED, assemblyScope, assemblyWithDescendants, dropStaleFilters, emptyFilters, filtersActive, matchesFilters } from "./part-filters";
+import { UNASSIGNED, assemblyScope, assemblyWithDescendants, dropStaleFilters, emptyFilters, filtersActive, matchesFilters, matchesSearch, activeFilterCount } from "./part-filters";
 import type { TakeoffPartRow } from "./types";
 
 const part = (o: Partial<TakeoffPartRow>): TakeoffPartRow => ({
@@ -77,5 +77,38 @@ describe("part list filters", () => {
     expect([f.assembly, f.scope, f.workOrder]).toEqual(["ALL", "S1", "ALL"]);
     // lists not loaded yet: left untouched
     expect(dropStaleFilters({ ...emptyFilters, scope: "x" }, null).scope).toBe("x");
+  });
+});
+
+describe("search box and drawing filter", () => {
+  it("searches the description, material, pos no. and remark", () => {
+    const p = part({ description: "Base plate", material: "S355JR", posNo: "P-12", remark: "galvanised" });
+    expect(matchesSearch(p, "")).toBe(true);
+    expect(matchesSearch(p, "BASE")).toBe(true);
+    expect(matchesSearch(p, "s355")).toBe(true);
+    expect(matchesSearch(p, "p-12")).toBe(true);
+    expect(matchesSearch(p, "galv")).toBe(true);
+    expect(matchesSearch(p, "zinc")).toBe(false);
+    expect(matchesSearch(part({ material: null }), "s355")).toBe(false);
+  });
+  it("the drawing filter keeps only that drawing's parts", () => {
+    const f = { ...emptyFilters, drawing: "D1" };
+    expect(matchesFilters(part({}), f, null, "D1")).toBe(true);
+    expect(matchesFilters(part({}), f, null, "D2")).toBe(false);
+    expect(matchesFilters(part({}), emptyFilters, null, "D2")).toBe(true);
+    expect(filtersActive(f)).toBe(true);
+  });
+  it("a filter on a deleted drawing counts as All", () => {
+    const f = { ...emptyFilters, drawing: "gone" };
+    expect(dropStaleFilters(f, null, [{ id: "D1" }]).drawing).toBe("ALL");
+    expect(dropStaleFilters({ ...f, drawing: "D1" }, null, [{ id: "D1" }]).drawing).toBe("D1");
+  });
+});
+
+describe("activeFilterCount", () => {
+  it("counts the filters, not the search box", () => {
+    expect(activeFilterCount(emptyFilters)).toBe(0);
+    expect(activeFilterCount({ ...emptyFilters, description: "rib" })).toBe(0);
+    expect(activeFilterCount({ ...emptyFilters, thickness: "8", side: "BOTH", scope: "NONE", drawing: "D1" })).toBe(4);
   });
 });

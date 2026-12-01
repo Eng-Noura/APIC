@@ -35,12 +35,12 @@ interface FormState {
   posNo: string; remark: string;
 }
 
-function emptyForm(itemNo: number): FormState {
+function emptyForm(itemNo: number, partType: PartType = "PLATE"): FormState {
   return {
     itemNo: String(itemNo),
     description: "",
     material: "",
-    partType: "PLATE",
+    partType,
     side: "EXTERNAL",
     qty: "1",
     thicknessMm: "",
@@ -175,7 +175,7 @@ const PART_TYPE_LABEL: Record<PartType, string> = {
 };
 
 export function PartForm({
-  open, onOpenChange, drawingId, editing, nextItemNo, onSaved,
+  open, onOpenChange, drawingId, editing, nextItemNo, onSaved, defaultPartType = "PLATE",
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -183,18 +183,20 @@ export function PartForm({
   editing: TakeoffPartRow | null;
   nextItemNo: number;
   onSaved: () => void;
+  /** a new part starts as this type (the Part List table it was added from); editing keeps the part's own type */
+  defaultPartType?: PartType;
 }) {
-  const [f, setF] = React.useState<FormState>(() => (editing ? fromPart(editing) : emptyForm(nextItemNo)));
+  const [f, setF] = React.useState<FormState>(() => (editing ? fromPart(editing) : emptyForm(nextItemNo, defaultPartType)));
   const [submitting, setSubmitting] = React.useState(false);
   const [showEquation, setShowEquation] = React.useState(false);
   const [formulaUnlocked, setFormulaUnlocked] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
-    setF(editing ? fromPart(editing) : emptyForm(nextItemNo));
+    setF(editing ? fromPart(editing) : emptyForm(nextItemNo, defaultPartType));
     setShowEquation(false);
     setFormulaUnlocked(false);
-  }, [open, editing, nextItemNo]);
+  }, [open, editing, nextItemNo, defaultPartType]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setF((prev) => ({ ...prev, [key]: value }));

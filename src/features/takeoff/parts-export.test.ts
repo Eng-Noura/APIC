@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { EXPORT_HEADERS, NA, buildExportModel, buildWorkbook, describeFilters, toCsv } from "./parts-export";
+import { EXPORT_HEADERS, NA, buildExportModel, buildWorkbook, describeFilters, describeTabFilters, toCsv } from "./parts-export";
 import { emptyFilters } from "./part-filters";
 import type { TakeoffDrawingRow, TakeoffPartRow } from "./types";
 
@@ -150,5 +150,14 @@ describe("Excel workbook", () => {
     let grand: unknown = null;
     grouped.eachRow((row) => { if (row.getCell(col("Description") + 1).value === "GRAND TOTAL") grand = row.getCell(col("Total Wt (kg)") + 1).value; });
     expect(grand).toBeCloseTo(75.36 + 10 + 100 + 507.6 + 10 + 75.36, 6);
+  });
+});
+
+describe("describeTabFilters", () => {
+  it("names the table each filter belongs to", () => {
+    const none = [{ label: "2D Nesting", filters: emptyFilters }, { label: "Accessories", filters: emptyFilters }];
+    expect(describeTabFilters(none, null)).toBe("All parts (no filter)");
+    const some = [{ label: "2D Nesting", filters: { ...emptyFilters, description: "rib" } }, { label: "1D Nesting", filters: emptyFilters }, { label: "Accessories", filters: { ...emptyFilters, scope: "NONE" } }];
+    expect(describeTabFilters(some, null)).toBe('Filtered: 2D Nesting — Search "rib" | Accessories — No scope');
   });
 });
