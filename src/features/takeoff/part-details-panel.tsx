@@ -146,6 +146,7 @@ export function PartDetailsPanel({
     <aside
       role="complementary"
       aria-label="Part details"
+      data-part-details={open ? "open" : "closed"}
       aria-hidden={!open}
       inert={!open}
       className={cn(

@@ -14,7 +14,6 @@ import { showUndoToast } from "./undo-delete";
 import { ActivityDialog } from "./activity-dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 import { PartForm } from "./part-form";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
@@ -357,7 +356,7 @@ export function PartsGrid({
   const csvDrawing = drawingById.get(csvImport.drawingId);
 
   return (
-    <div className={cn("transition-[margin] duration-300 motion-reduce:transition-none", panelOpen && "lg:mr-[25.5rem]")}>
+    <div>
       <div className="rounded-xl border border-border bg-card">
         {header && <div className="border-b border-border px-4 py-4 sm:px-5">{header}</div>}
 

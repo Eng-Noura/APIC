@@ -95,8 +95,11 @@ export function TakeoffShell({
       <ProjectLockProvider>
         <div className="space-y-6">
           <TakeoffTopBar showScrap={showScrap} showPricing={showPricing} />
-          <ProjectLockBanner />
-          <ProjectGate>{children}</ProjectGate>
+          {/* The lock banner and the page both make room for the Part Details panel (it sets data-part-details="open" while it is shown) */}
+          <div className="space-y-6 transition-[margin] duration-300 motion-reduce:transition-none lg:has-[[data-part-details=open]]:mr-[25.5rem]">
+            <ProjectLockBanner />
+            <ProjectGate>{children}</ProjectGate>
+          </div>
         </div>
       </ProjectLockProvider>
     </TakeoffProjectProvider>
