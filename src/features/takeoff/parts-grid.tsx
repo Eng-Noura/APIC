@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { PartForm } from "./part-form";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
+import { ExcelImportDialog } from "./excel-import-dialog";
 import { GroupSelectedDialog, type GroupKind } from "./group-selected-dialog";
 import { ACCESSORIES_DRAWING } from "./parts-csv";
 import { PartTable } from "./part-table";
@@ -163,6 +164,7 @@ export function PartsGrid({
   const [form, setForm] = React.useState<{ open: boolean; editing: TakeoffPartRow | null; drawingId: string }>({ open: false, editing: null, drawingId: "" });
   const [dxfImport, setDxfImport] = React.useState({ open: false, drawingId: "" });
   const [csvImport, setCsvImport] = React.useState({ open: false, drawingId: "" });
+  const [excelImport, setExcelImport] = React.useState({ open: false, drawingId: "" });
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = React.useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
@@ -351,6 +353,7 @@ export function PartsGrid({
 
   const importItems = [
     { label: "Import DXF", icon: <FileUp className="h-3.5 w-3.5" />, onPick: (id: string) => setDxfImport({ open: true, drawingId: id }) },
+    { label: "Import Excel", icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onPick: (id: string) => setExcelImport({ open: true, drawingId: id }) },
     { label: "Import CSV", icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onPick: (id: string) => setCsvImport({ open: true, drawingId: id }) },
   ];
   const csvDrawing = drawingById.get(csvImport.drawingId);
@@ -510,6 +513,18 @@ export function PartsGrid({
           nextItemNo={nextItemNoOf(csvImport.drawingId)}
           onImported={onChanged}
           accessoriesDefault={csvDrawing?.drawingNumber === ACCESSORIES_DRAWING}
+        />
+      )}
+
+      {canCreate && excelImport.drawingId && (
+        <ExcelImportDialog
+          open={excelImport.open}
+          onOpenChange={(v) => setExcelImport((s) => ({ ...s, open: v }))}
+          projectId={projectId}
+          drawingId={excelImport.drawingId}
+          nextItemNo={nextItemNoOf(excelImport.drawingId)}
+          groupings={groupings}
+          onImported={() => { onChanged(); onGroupingsChanged?.(); }}
         />
       )}
 
