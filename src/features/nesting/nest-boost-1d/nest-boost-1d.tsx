@@ -221,6 +221,9 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   const removedIds = React.useRef<number[]>([]);
   const removedSent = React.useRef(0);
   const [pendingRemovePiece, setPendingRemovePiece] = React.useState<number | null>(null);
+  // tick several part rows and remove them together
+  const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
+  const [confirmBulk, setConfirmBulk] = React.useState(false);
 
   const [pieceForm, setPieceForm] = React.useState<{ name: string; profile: string; material: string; length: string; qty: string; partType: PartType1D }>({
     name: "", profile: "", material: "", length: "", qty: "1", partType: DEFAULT_PART_TYPE_1D,
@@ -475,13 +478,23 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     // A new profile / material needs its own stock row (Sources) to cut from.
     if ("profile" in patch || "material" in patch) ensureSourcesFor(next);
   };
-  const removePiece = (id: number) => {
+  const removePieces = (ids: number[]) => {
     // a segmented piece (a part longer than every bar) goes together with its segments
-    const gone = piecesRef.current.filter((p) => p.id === id || p.segment?.parentId === id).map((p) => p.id);
+    const idSet = new Set(ids);
+    const gone = piecesRef.current.filter((p) => idSet.has(p.id) || (p.segment && idSet.has(p.segment.parentId))).map((p) => p.id);
     removedIds.current.push(...gone);
     setPieces((prev) => prev.filter((p) => !gone.includes(p.id)));
+    setSelectedIds((prev) => new Set([...prev].filter((x) => !gone.includes(x))));
     setResult(null);
   };
+  const removePiece = (id: number) => removePieces([id]);
+  const toggleSelected = (id: number) =>
+    setSelectedIds((prev) => {
+      const n = new Set(prev);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   const updateSource = (id: number, patch: Partial<Source1D>) => setSources((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   const addSourceRows = () => {
     const { items, invalid } = parseSourceLengths(srcForm.lengths, srcForm.qty.trim() === "" ? null : Number(srcForm.qty));
@@ -517,6 +530,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
 
   const resetAll = () => {
     removedIds.current.push(...piecesRef.current.map((p) => p.id));
+    setSelectedIds(new Set());
     setPieces([]);
     setSources([]);
     piecesRef.current = [];
@@ -928,6 +942,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                   />
                 </label>
               </Button>
+              {selectedIds.size > 0 && (
+                <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmBulk(true)}>
+                  <Trash2 /> Remove selected ({selectedIds.size})
+                </Button>
+              )}
               {(pieces.length > 0 || sources.length > 0) && (
                 <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmReset(true)}>
                   <Trash2 /> Reset all
@@ -939,6 +958,15 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="text-left text-muted-foreground">
+                    <th className="w-8 p-1">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all parts"
+                        className="h-4 w-4 cursor-pointer accent-primary"
+                        checked={pieces.length > 0 && pieces.every((p) => selectedIds.has(p.id))}
+                        onChange={(e) => setSelectedIds(e.target.checked ? new Set(pieces.map((p) => p.id)) : new Set())}
+                      />
+                    </th>
                     <th className="p-1">#</th>
                     <th className="p-1">Name</th>
                     <th className="p-1">Type</th>
@@ -955,7 +983,16 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                     const segs = p.qty > 0 && p.length > 0 ? splitLongLength(p.length, maxBarOfLot(sources, p.profile, p.material)) : [p.length];
                     return (
                     <React.Fragment key={p.id}>
-                    <tr className="border-t border-border">
+                    <tr className={`border-t border-border ${selectedIds.has(p.id) ? "bg-primary/5" : ""}`}>
+                      <td className="p-1">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select part #${p.sn}`}
+                          className="h-4 w-4 cursor-pointer accent-primary"
+                          checked={selectedIds.has(p.id)}
+                          onChange={() => toggleSelected(p.id)}
+                        />
+                      </td>
                       <td className="p-1 font-semibold">#{p.sn}</td>
                       <td className="p-1">
                         {p.name}
@@ -993,6 +1030,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                     </tr>
                     {segs.length > 1 && segs.map((len, k) => (
                       <tr key={`${p.id}-s${k}`} className="border-t border-border bg-secondary/40 text-muted-foreground">
+                        <td className="p-1" />
                         <td className="p-1 font-semibold">#{p.sn}-{k + 1}</td>
                         <td className="p-1">↳ {p.name} (S{String(k + 1).padStart(2, "0")})</td>
                         <td className="p-1">{PART_TYPES_1D.find((t) => t.value === (p.partType ?? DEFAULT_PART_TYPE_1D))?.label ?? ""}</td>
@@ -1009,6 +1047,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-border bg-secondary/40" onKeyDown={(e) => { if (e.key === "Enter") addPieceRow(); }}>
+                    <td className="p-1" />
                     <td className="p-1 font-semibold text-muted-foreground"><Plus className="h-4 w-4" /></td>
                     <td className="p-1">
                       <Input className="h-8 w-28" placeholder="Name" value={pieceForm.name} onChange={(e) => setPieceForm((f) => ({ ...f, name: e.target.value }))} />
@@ -1157,6 +1196,18 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
         onConfirm={() => {
           if (pendingRemovePiece !== null) removePiece(pendingRemovePiece);
           setPendingRemovePiece(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmBulk}
+        onOpenChange={setConfirmBulk}
+        title={`Remove ${selectedIds.size} selected part(s)?`}
+        description="They are also removed from the Part List, and the cutting result is cleared."
+        confirmLabel="Remove"
+        onConfirm={() => {
+          removePieces([...selectedIds]);
+          setConfirmBulk(false);
         }}
       />
 
