@@ -370,7 +370,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
       sourceCounters.current = ok && d!.sourceCounters ? d!.sourceCounters : { id: Math.max(100000, ...srcs.map((s) => s.id)), sn: Math.max(0, ...srcs.map((s) => s.sn)) };
       importedIds.current = new Set(ok ? d!.importedIds ?? [] : []);
       if (ok && d!.cfg) setCfg((c) => ({ ...c, ...d!.cfg }));
-      setResult(ok ? d!.result ?? null : null);
+      // a nest saved by an older version can lack the fields added since (e.g. `notes`): fill them in so the page cannot crash on restore
+      const r = ok ? d!.result : null;
+      setResult(r && Array.isArray(r.layouts)
+        ? { ...r, usedSources: r.usedSources ?? [], skip: r.skip ?? [], problems: r.problems ?? [], notes: r.notes ?? [] }
+        : null);
       setResS(ok ? d!.resS ?? null : null);
       setStatus("");
       setImportMsg(ok ? `Restored the saved nest (${pcs.length} part row(s)).` : "");
@@ -846,28 +850,28 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 </Button>
               </div>
             )}
-          {result && result.notes.length > 0 && (
+          {result && (result.notes?.length ?? 0) > 0 && (
             <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
               <div className="mb-1 flex items-center gap-2 font-semibold">
                 <Scissors className="h-4 w-4" /> Cut automatically
               </div>
               <ul className="list-disc space-y-1 pl-5 text-xs">
-                {result.notes.map((m, i) => (
+                {(result.notes ?? []).map((m, i) => (
                   <li key={`n${i}`}>{m}</li>
                 ))}
               </ul>
             </div>
           )}
-          {result && (result.skip.length > 0 || result.problems.length > 0) && (
+          {result && ((result.skip?.length ?? 0) > 0 || (result.problems?.length ?? 0) > 0) && (
             <div className="mt-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
               <div className="mb-1 flex items-center gap-2 font-semibold">
                 <TriangleAlert className="h-4 w-4" /> Problems
               </div>
               <ul className="list-disc space-y-1 pl-5 text-xs">
-                {result.skip.map((m, i) => (
+                {(result.skip ?? []).map((m, i) => (
                   <li key={`s${i}`}>{m}</li>
                 ))}
-                {result.problems.map((m, i) => (
+                {(result.problems ?? []).map((m, i) => (
                   <li key={`p${i}`}>{m}</li>
                 ))}
               </ul>
