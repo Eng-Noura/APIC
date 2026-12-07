@@ -197,6 +197,30 @@ const DEFAULT_SETTINGS: Settings1D = {
   restrictedRestTo: 0,
 };
 
+/** Number input that keeps what is typed locally and only applies it on blur / Enter, so half-typed values ("6" on the way to "6000") never reach the rest of the page. */
+function CommitNumberInput({ value, onCommit, ...props }: { value: number; onCommit: (n: number) => void } & Omit<React.ComponentProps<typeof Input>, "value" | "onChange" | "onBlur" | "onKeyDown">) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const shown = draft ?? (value > 0 ? String(value) : "");
+  const commit = () => {
+    if (draft === null) return;
+    const n = Number(draft) || 0;
+    setDraft(null);
+    if (n !== value) onCommit(n);
+  };
+  return (
+    <Input
+      {...props}
+      value={shown}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+    />
+  );
+}
+
+/** Pieces of a part longer than the longest bar are listed under it only up to this many; beyond it just the badge shows (a tiny bar length would otherwise create thousands of rows). */
+const MAX_SEGMENT_ROWS = 30;
+
 export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   const [pieces, setPieces] = React.useState<Piece1D[]>([]);
   const [sources, setSources] = React.useState<Source1D[]>([]);
@@ -574,6 +598,15 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     const missing = sources.filter((x) => !(x.length > 0));
     if (missing.length) {
       setStatus(`Enter the stock bar length (mm) for: ${missing.map((x) => [x.profile, x.material].filter(Boolean).join(" ") || `source #${x.sn}`).join(", ")}`);
+      return;
+    }
+    // a stock length far shorter than the parts (a typo such as 6 instead of 6000) would split them into a huge number of pieces
+    const totalSegs = pieces.reduce((n, p) => {
+      const m = p.qty > 0 && p.length > 0 ? maxBarOfLot(sources, p.profile, p.material) : 0;
+      return n + (m > 0 ? Math.ceil(p.length / m) * p.qty : 1);
+    }, 0);
+    if (totalSegs > 20000) {
+      setStatus(`The stock lengths are far shorter than the parts (${totalSegs.toLocaleString()} pieces would be cut). Check the bar lengths in the Stock tab.`);
       return;
     }
     const res = runOptimize1D(pieces, sources, S);
@@ -975,7 +1008,9 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 <tbody>
                   {pieces.map((p) => {
                     // a part longer than the longest bar of its profile is cut into bars by itself: show its pieces under it, like a segmented 2D part
-                    const segs = p.qty > 0 && p.length > 0 ? splitLongLength(p.length, maxBarOfLot(sources, p.profile, p.material)) : [p.length];
+                    const lotMax = p.qty > 0 && p.length > 0 ? maxBarOfLot(sources, p.profile, p.material) : 0;
+                    const segCount = lotMax > 0 && p.length > lotMax + 1e-6 ? Math.ceil(p.length / lotMax) : 1;
+                    const segs = segCount > 1 && segCount <= MAX_SEGMENT_ROWS ? splitLongLength(p.length, lotMax) : [p.length];
                     return (
                     <React.Fragment key={p.id}>
                     <tr className={`border-t border-border ${selectedIds.has(p.id) ? "bg-primary/5" : ""}`}>
@@ -991,13 +1026,13 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                       <td className="p-1 font-semibold">#{p.sn}</td>
                       <td className="p-1">
                         {p.name}
-                        {segs.length > 1 && (
+                        {segCount > 1 && (
                           <div>
                             <span
-                              title={`Longer than the longest bar (${maxBarOfLot(sources, p.profile, p.material)} mm): cut into ${segs.length} pieces, listed below. This part keeps its own quantity; its pieces are what gets nested.`}
+                              title={`Longer than the longest bar (${maxBarOfLot(sources, p.profile, p.material)} mm): cut into ${segCount} pieces${segCount > MAX_SEGMENT_ROWS ? " (too many to list)" : ", listed below"}. This part keeps its own quantity; its pieces are what gets nested.`}
                               className="mt-0.5 inline-block whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
                             >
-                              SEGMENTED · {segs.length} parts
+                              SEGMENTED · {segCount} parts
                             </span>
                           </div>
                         )}
@@ -1107,11 +1142,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                         <Input type="text" className="h-8 w-24" value={s.material} onChange={(e) => updateSource(s.id, { material: e.target.value })} />
                       </td>
                       <td className="p-1">
-                        <Input
+                        <CommitNumberInput
                           type="number" min={0} placeholder="required"
                           className={`h-8 w-24 ${s.length > 0 ? "" : "border-destructive ring-1 ring-destructive/40"}`}
-                          value={s.length > 0 ? s.length : ""}
-                          onChange={(e) => updateSource(s.id, { length: Number(e.target.value) || 0 })}
+                          value={s.length}
+                          onCommit={(n) => updateSource(s.id, { length: n })}
                         />
                       </td>
                       <td className="p-1">
