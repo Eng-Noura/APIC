@@ -942,11 +942,6 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                   />
                 </label>
               </Button>
-              {selectedIds.size > 0 && (
-                <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmBulk(true)}>
-                  <Trash2 /> Remove selected ({selectedIds.size})
-                </Button>
-              )}
               {(pieces.length > 0 || sources.length > 0) && (
                 <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmReset(true)}>
                   <Trash2 /> Reset all
@@ -1199,12 +1194,26 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
         }}
       />
 
+      {active && selectedIds.size > 0 && (
+        <div className="fixed inset-x-0 bottom-6 z-40 flex justify-center px-4 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
+            <span className="text-sm font-medium tabular-nums">{selectedIds.size} selected</span>
+            <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())}>
+              Clear
+            </Button>
+            <Button variant="destructive" size="sm" onClick={() => setConfirmBulk(true)}>
+              <Trash2 /> Delete selected
+            </Button>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog
         open={confirmBulk}
         onOpenChange={setConfirmBulk}
-        title={`Remove ${selectedIds.size} selected part(s)?`}
+        title={`Delete ${selectedIds.size} selected part(s)?`}
         description="They are also removed from the Part List, and the cutting result is cleared."
-        confirmLabel="Remove"
+        confirmLabel="Delete"
         onConfirm={() => {
           removePieces([...selectedIds]);
           setConfirmBulk(false);
