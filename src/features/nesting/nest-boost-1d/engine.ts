@@ -125,6 +125,8 @@ export interface Result1D {
   skip: string[];
   /** Non-fatal warnings, e.g. a bar's leftover falls in the restricted "dead" rest range. */
   problems: string[];
+  /** What the optimizer did by itself and is worth a look (a part longer than the longest bar was cut into several bars). Not an error. */
+  notes: string[];
 }
 
 export interface Counters1D {
@@ -294,6 +296,12 @@ export function splitLongLength(length: number, maxBar: number): number[] {
   return out;
 }
 
+/** The longest stock bar a (profile, material) lot can be cut from (bars with a quantity of 0 do not count); 0 when it has none. */
+export function maxBarOfLot(sources: Source1D[], profile: string, material: string): number {
+  const key = lotKey(profile, material);
+  return sources.reduce((m, s) => (lotKey(s.profile, s.material) === key && s.qty !== 0 && s.length > m ? s.length : m), 0);
+}
+
 /**
  * Best-Fit / First-Fit-Decreasing bin packing, run separately per (profile, material)
  * lot, picking from that lot's Sources (multiple stock lengths, limited or unlimited
@@ -307,6 +315,7 @@ export function splitLongLength(length: number, maxBar: number): number[] {
 export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Settings1D): Result1D {
   const skip: string[] = [];
   const problems: string[] = [];
+  const notes: string[] = [];
   const allBars: OpenBar[] = [];
 
   const lots = new Map<string, { pieces: Piece1D[]; sources: Source1D[] }>();
@@ -331,8 +340,8 @@ export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Setting
     for (const p of lot.pieces) {
       const lengths = splitLongLength(p.length, maxBar);
       if (lengths.length > 1) {
-        problems.push(
-          `Part #${p.sn} (${p.name}) is ${Math.round(p.length)} mm, longer than the longest bar (${Math.round(maxBar)} mm) — split into ${lengths.length} segments: ${lengths.map((l) => Math.round(l)).join(" + ")} mm`,
+        notes.push(
+          `Part #${p.sn} (${p.name}) is ${Math.round(p.length)} mm, longer than the longest bar (${Math.round(maxBar)} mm): cut into ${lengths.length} bars, ${lengths.map((l) => Math.round(l)).join(" + ")} mm`,
         );
       }
       for (let i = 0; i < p.qty; i++) {
@@ -460,7 +469,7 @@ export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Setting
     usedMap.set(b.sourceId, cur);
   }
 
-  return { layouts, usedSources: Array.from(usedMap.values()), skip, problems };
+  return { layouts, usedSources: Array.from(usedMap.values()), skip, problems, notes };
 }
 
 // ------------------------------------------------------------------------ stats / trim

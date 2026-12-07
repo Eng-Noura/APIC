@@ -41,7 +41,8 @@ describe("a piece as long as the bar gets a bar of its own with no trims", () =>
     expect(lens).toEqual([12000, 500]);
     expect(bars.flatMap((b) => b.cuts).every((c) => c.piece.sn === 1 && c.piece.segment?.total === 2)).toBe(true);
     expect(bars.find((b) => b.full)?.cuts[0].piece.length).toBe(12000);
-    expect(r.problems.some((m) => m.includes("split into 2 segments"))).toBe(true);
+    expect(r.problems).toHaveLength(0);
+    expect(r.notes.some((m) => m.includes("cut into 2 bars, 12000 + 500 mm"))).toBe(true);
   });
 
   it("a very long piece is split into several full bars + the rest, per quantity", () => {

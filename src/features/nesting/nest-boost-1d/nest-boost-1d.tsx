@@ -29,12 +29,14 @@ import {
   buildCutListCsv,
   DEFAULT_PART_TYPE_1D,
   lotKey,
+  maxBarOfLot,
   minBarLength,
   overallStats,
   parseSourceLengths,
   PART_TYPES_1D,
   resizeBar,
   runOptimize1D,
+  splitLongLength,
   type Bar,
   type Counters1D,
   type PartType1D,
@@ -844,6 +846,18 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 </Button>
               </div>
             )}
+          {result && result.notes.length > 0 && (
+            <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+              <div className="mb-1 flex items-center gap-2 font-semibold">
+                <Scissors className="h-4 w-4" /> Cut automatically
+              </div>
+              <ul className="list-disc space-y-1 pl-5 text-xs">
+                {result.notes.map((m, i) => (
+                  <li key={`n${i}`}>{m}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {result && (result.skip.length > 0 || result.problems.length > 0) && (
             <div className="mt-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
               <div className="mb-1 flex items-center gap-2 font-semibold">
@@ -932,10 +946,26 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                   </tr>
                 </thead>
                 <tbody>
-                  {pieces.map((p) => (
-                    <tr key={p.id} className="border-t border-border">
+                  {pieces.map((p) => {
+                    // a part longer than the longest bar of its profile is cut into bars by itself: show its pieces under it, like a segmented 2D part
+                    const segs = p.qty > 0 && p.length > 0 ? splitLongLength(p.length, maxBarOfLot(sources, p.profile, p.material)) : [p.length];
+                    return (
+                    <React.Fragment key={p.id}>
+                    <tr className="border-t border-border">
                       <td className="p-1 font-semibold">#{p.sn}</td>
-                      <td className="p-1">{p.name}</td>
+                      <td className="p-1">
+                        {p.name}
+                        {segs.length > 1 && (
+                          <div>
+                            <span
+                              title={`Longer than the longest bar (${maxBarOfLot(sources, p.profile, p.material)} mm): cut into ${segs.length} pieces, listed below. This part keeps its own quantity; its pieces are what gets nested.`}
+                              className="mt-0.5 inline-block whitespace-nowrap rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800 dark:bg-violet-950/40 dark:text-violet-200"
+                            >
+                              SEGMENTED · {segs.length} parts
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       <td className="p-1">
                         <TypeSelect value={p.partType} onChange={(v) => updatePiece(p.id, { partType: v })} />
                       </td>
@@ -957,7 +987,21 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                         </Button>
                       </td>
                     </tr>
-                  ))}
+                    {segs.length > 1 && segs.map((len, k) => (
+                      <tr key={`${p.id}-s${k}`} className="border-t border-border bg-secondary/40 text-muted-foreground">
+                        <td className="p-1 font-semibold">#{p.sn}-{k + 1}</td>
+                        <td className="p-1">↳ {p.name} (S{String(k + 1).padStart(2, "0")})</td>
+                        <td className="p-1">{PART_TYPES_1D.find((t) => t.value === (p.partType ?? DEFAULT_PART_TYPE_1D))?.label ?? ""}</td>
+                        <td className="p-1">{p.profile}</td>
+                        <td className="p-1">{p.material}</td>
+                        <td className="p-1 tabular-nums">{Math.round(len * 1000) / 1000}</td>
+                        <td className="p-1 tabular-nums">{p.qty}</td>
+                        <td className="p-1" />
+                      </tr>
+                    ))}
+                    </React.Fragment>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-border bg-secondary/40" onKeyDown={(e) => { if (e.key === "Enter") addPieceRow(); }}>
