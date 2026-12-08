@@ -69,7 +69,7 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
  * A plate that is exactly Length x Width (no typed area, no cut-outs): a rectangle describes it fully, so it needs no DXF.
  * Returns the size in mm, or null when the shape is not a plain rectangle.
  */
-export function plainRectangleMm(part: Pick<TakeoffPartRow, "partType" | "geometry" | "areaFormula">): { l: number; w: number } | null {
+export function plainRectangleMm(part: { partType: string; geometry: Record<string, unknown> | null; areaFormula: string | null }): { l: number; w: number } | null {
   if (part.partType !== "PLATE" || part.areaFormula) return null;
   const g = (part.geometry ?? {}) as Record<string, unknown>;
   if (typeof g.cutoffFormula === "string" && g.cutoffFormula.trim()) return null;
