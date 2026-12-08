@@ -193,10 +193,13 @@ export function PartForm({
   const [formulaUnlocked, setFormulaUnlocked] = React.useState(false);
   const sections = useSteelSections();
   const [savingSection, setSavingSection] = React.useState(false);
+  // a section from the library has its weight locked: it changes only after the person presses Edit next to it
+  const [weightUnlocked, setWeightUnlocked] = React.useState(false);
   // the typed profile is in the library: its weight (and paint area, if known) fill in by themselves
   const known = f.partType === "HOT_ROLLED" ? sections.find(f.profile) : null;
   function setProfile(value: string) {
     const hit = sections.find(value);
+    setWeightUnlocked(false);
     setF((prev) => ({
       ...prev,
       profile: value,
@@ -218,6 +221,7 @@ export function PartForm({
     setF(editing ? fromPart(editing) : emptyForm(nextItemNo, defaultPartType));
     setShowEquation(false);
     setFormulaUnlocked(false);
+    setWeightUnlocked(false);
   }, [open, editing, nextItemNo, defaultPartType]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
@@ -366,9 +370,18 @@ export function PartForm({
                   {sections.library.map((s) => <option key={s.name} value={s.name}>{s.weightPerMeter} kg/m</option>)}
                 </datalist>
                 {known ? (
-                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                    From the section library: {known.weightPerMeter} kg/m{known.custom ? " (your section)" : ""}. You can still change the weight below.
-                  </p>
+                  Number(f.weightPerMeter) === known.weightPerMeter ? (
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                      From the section library: {known.weightPerMeter} kg/m{known.custom ? " (your section)" : ""}. Press Edit next to the weight to change it.
+                    </p>
+                  ) : (
+                    <p className="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+                      This part uses {f.weightPerMeter || "—"} kg/m; the section library says {known.weightPerMeter} kg/m.
+                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => { set("weightPerMeter", String(known.weightPerMeter)); setWeightUnlocked(false); }}>
+                        Use the library weight
+                      </Button>
+                    </p>
+                  )
                 ) : f.profile.trim() !== "" && Number(f.weightPerMeter) > 0 ? (
                   <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     Not in the section library.
@@ -385,8 +398,24 @@ export function PartForm({
                 <Input type="number" step="any" value={f.hrLength} onChange={(e) => set("hrLength", e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label>Weight per metre (kg/m)</Label>
-                <Input type="number" step="any" value={f.weightPerMeter} onChange={(e) => set("weightPerMeter", e.target.value)} />
+                <div className="flex items-center justify-between">
+                  <Label>Weight per metre (kg/m)</Label>
+                  {known && (weightUnlocked ? (
+                    <button type="button" className="inline-flex items-center gap-1 text-[11px] text-primary underline" onClick={() => { set("weightPerMeter", String(known.weightPerMeter)); setWeightUnlocked(false); }}>
+                      <Lock className="h-3 w-3" /> Lock again
+                    </button>
+                  ) : (
+                    <button type="button" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline" onClick={() => setWeightUnlocked(true)}>
+                      <Pencil className="h-3 w-3" /> Edit
+                    </button>
+                  ))}
+                </div>
+                <Input
+                  type="number" step="any" value={f.weightPerMeter}
+                  disabled={!!known && !weightUnlocked}
+                  title={known && !weightUnlocked ? "Standard section: press Edit to change the weight" : undefined}
+                  onChange={(e) => set("weightPerMeter", e.target.value)}
+                />
               </div>
               <div className="col-span-2 space-y-1.5">
                 <Label>Paint area per metre (m²/m) — optional</Label>
