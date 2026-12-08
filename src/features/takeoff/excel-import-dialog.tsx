@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import type { GroupingsData } from "@/server/services/part-grouping.service";
 import { parseExcelParts, previewWeightKg, setsForAssembly, type ExcelRow } from "./parts-excel";
 import { readExcelSheets } from "./parts-excel-reader";
+import { useTakeoffProject } from "./project-context";
+import { describeSend, sendImportedToNesting, type ImportedPart } from "./send-imported-to-nesting";
 
 export const EXCEL_TEMPLATE_URL = "/templates/SteelFlow_Part_List_Template.xlsx";
 
@@ -44,6 +46,7 @@ export function ExcelImportDialog({
   onImported: () => void;
 }) {
   const [scope, setScope] = React.useState<ImportScope>("all");
+  const { queueForNesting } = useTakeoffProject();
   const sections = useSteelSections();
   const [rows, setRows] = React.useState<Row[]>([]);
   const [warnings, setWarnings] = React.useState<string[]>([]);
@@ -92,6 +95,7 @@ export function ExcelImportDialog({
     let ok = 0, failed = 0;
     const asmId = new Map<string, string>();
     const savedIds: { scope: Map<string, string[]>; workOrder: Map<string, string[]> } = { scope: new Map(), workOrder: new Map() };
+    const saved: ImportedPart[] = []; // what was just created: it goes on to the 2D / 1D nests below
 
     // 1) the assemblies the sheet names (an existing one is kept as it is)
     for (const code of new Set(ready.filter((r) => r.assembly).map((r) => r.assembly))) {
@@ -118,6 +122,7 @@ export function ExcelImportDialog({
         ok++; patch(r.key, { status: "done" });
         const id = res.data?.id;
         if (typeof id === "string") {
+          saved.push({ id, description: r.description, partType: body.partType, geometry: body.geometry, areaFormula: body.areaFormula });
           if (r.scope) savedIds.scope.set(r.scope, [...(savedIds.scope.get(r.scope) ?? []), id]);
           if (r.workOrder) savedIds.workOrder.set(r.workOrder, [...(savedIds.workOrder.get(r.workOrder) ?? []), id]);
         }
@@ -142,8 +147,15 @@ export function ExcelImportDialog({
       }
     }
 
+    // 4) the same parts into the nests: sections / pipes -> 1D, plain plates (DXF rectangle made from Length x Width) -> 2D
+    let sendNote = "";
+    if (saved.length) {
+      try { sendNote = describeSend(await sendImportedToNesting(saved, queueForNesting)); }
+      catch { sendNote = "Could not send the parts to Nesting - use Send all to Nesting in each table"; }
+    }
+
     setBusy(false);
-    if (ok) { toast.success(`${ok} part(s) imported`); onImported(); }
+    if (ok) { toast.success(`${ok} part(s) imported`, sendNote ? { description: sendNote, duration: 9000 } : undefined); onImported(); }
     if (groupingFailed) toast.error("Some parts could not be put into their Scope / Work Order - set those in the table");
     if (failed) toast.error(`${failed} row(s) could not be saved - see the list`);
     else if (ok) { reset(); onOpenChange(false); }

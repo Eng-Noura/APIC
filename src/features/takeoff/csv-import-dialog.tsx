@@ -2,6 +2,8 @@
 import * as React from "react";
 import { ImportScopeSelect, inScope, kindOfPartType, type ImportScope, type PrepareImport } from "./import-scope";
 import { useSteelSections } from "./use-steel-sections";
+import { useTakeoffProject } from "./project-context";
+import { describeSend, sendImportedToNesting, type ImportedPart } from "./send-imported-to-nesting";
 import { Download, FileSpreadsheet, Loader2, X, CircleCheck, CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -49,6 +51,7 @@ export function CsvImportDialog({
   prepareImport: PrepareImport;
 }) {
   const [scope, setScope] = React.useState<ImportScope>("1d+acc");
+  const { queueForNesting } = useTakeoffProject();
   const sections = useSteelSections();
   const [rows, setRows] = React.useState<Row[]>([]);
   const [errors, setErrors] = React.useState<string[]>([]);
@@ -109,19 +112,31 @@ export function CsvImportDialog({
     if (!plan) return;
     setBusy(true);
     let ok = 0, failed = 0;
+    const saved: ImportedPart[] = [];
     for (const r of importable) {
       const target = plan.target(kindOfPartType(r.partType));
       patch(r.key, { status: "importing", error: undefined });
+      const payload = csvRowToPayload(r, target.drawingId, target.nextItemNo(), unit);
       const res = await fetch("/api/takeoff/parts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(csvRowToPayload(r, target.drawingId, target.nextItemNo(), unit)),
+        body: JSON.stringify(payload),
       }).catch(() => null);
-      if (res?.ok) { ok++; patch(r.key, { status: "done" }); }
+      if (res?.ok) {
+        ok++; patch(r.key, { status: "done" });
+        const made = (await res.json().catch(() => null)) as { id?: string } | null;
+        if (typeof made?.id === "string") saved.push({ id: made.id, description: r.description, partType: payload.partType, geometry: payload.geometry as Record<string, unknown>, areaFormula: null });
+      }
       else { failed++; patch(r.key, { status: "error", error: "Could not save this row" }); }
     }
+    // the same parts into the nests: sections / pipes -> 1D Nesting
+    let sendNote = "";
+    if (saved.length) {
+      try { sendNote = describeSend(await sendImportedToNesting(saved, queueForNesting)); }
+      catch { sendNote = "Could not send the parts to Nesting - use Send all to Nesting in the table"; }
+    }
     setBusy(false);
-    if (ok) { toast.success(`${ok} part(s) imported`); onImported(); }
+    if (ok) { toast.success(`${ok} part(s) imported`, sendNote ? { description: sendNote, duration: 9000 } : undefined); onImported(); }
     if (failed) toast.error(`${failed} row(s) could not be saved — see the list`);
     else if (ok) onOpenChange(false);
   }
