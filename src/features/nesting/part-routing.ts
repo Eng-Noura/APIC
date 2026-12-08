@@ -65,9 +65,22 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
   }
 }
 
-/** True when the part can be sent to the given tool. */
+/**
+ * A plate that is exactly Length x Width (no typed area, no cut-outs): a rectangle describes it fully, so it needs no DXF.
+ * Returns the size in mm, or null when the shape is not a plain rectangle.
+ */
+export function plainRectangleMm(part: Pick<TakeoffPartRow, "partType" | "geometry" | "areaFormula">): { l: number; w: number } | null {
+  if (part.partType !== "PLATE" || part.areaFormula) return null;
+  const g = (part.geometry ?? {}) as Record<string, unknown>;
+  if (typeof g.cutoffFormula === "string" && g.cutoffFormula.trim()) return null;
+  const l = Math.round(num(g.length) * 1e6) / 1e3; // m -> mm, trimmed of float noise
+  const w = Math.round(num(g.width) * 1e6) / 1e3;
+  return l > 0 && w > 0 ? { l, w } : null;
+}
+
+/** True when the part can be sent to a nesting tool: a plate with a valid DXF or a plain rectangle, or a part with a bar length. */
 export function isNestable(part: TakeoffPartRow): boolean {
   if (part.qty <= 0) return false;
-  if (part.partType === "PLATE") return !!part.dxf?.valid;
+  if (part.partType === "PLATE") return !!part.dxf?.valid || !!plainRectangleMm(part);
   return !("error" in partTo1DPiece(part));
 }

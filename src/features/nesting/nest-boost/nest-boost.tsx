@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { nestKindOf } from "@/features/nesting/part-routing";
+import { nestKindOf, plainRectangleMm } from "@/features/nesting/part-routing";
 import { register2D } from "../report/report-store";
 import type { Report2DInput } from "../report/report-2d";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -1858,14 +1858,25 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
               continue;
             }
             if (seen.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
-            if (!part.dxf) { skipped.push(`${label}: no DXF`); continue; }
-            if (!part.dxf.valid) { skipped.push(`${label}: DXF invalid`); continue; }
             if (part.qty <= 0) { skipped.push(`${label}: qty is 0`); continue; }
-            const r = await fetch(`/api/takeoff/parts/${part.id}/dxf`);
-            if (!r.ok) { skipped.push(`${label}: could not read file`); continue; }
-            const parsed = parseDXF(await r.text());
-            const scale = UNIT_SCALE[part.dxf.unitsDetected ?? "mm"] ?? +units;
-            const added = addFileParts(gs, parsed.loops, label, scale, cnt, {
+            // A plain Length x Width plate with no DXF is nested straight from its size (mm, scale 1).
+            const rect = !part.dxf?.valid ? plainRectangleMm(part) : null;
+            if (!rect) {
+              if (!part.dxf) { skipped.push(`${label}: no DXF`); continue; }
+              if (!part.dxf.valid) { skipped.push(`${label}: DXF invalid`); continue; }
+            }
+            let loops: Pt[][];
+            let scale: number;
+            if (rect) {
+              loops = [[[0, 0], [rect.l, 0], [rect.l, rect.w], [0, rect.w]]];
+              scale = 1;
+            } else {
+              const r = await fetch(`/api/takeoff/parts/${part.id}/dxf`);
+              if (!r.ok) { skipped.push(`${label}: could not read file`); continue; }
+              loops = parseDXF(await r.text()).loops;
+              scale = UNIT_SCALE[part.dxf?.unitsDetected ?? "mm"] ?? +units;
+            }
+            const added = addFileParts(gs, loops, label, scale, cnt, {
               th: part.thicknessMm ?? 0,
               material: part.material ?? "",
               qty: part.qty,
