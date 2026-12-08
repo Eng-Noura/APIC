@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { showUndoToast } from "./undo-delete";
+import { useImportMode } from "@/features/nesting/import-mode-dialog";
 import { ActivityDialog } from "./activity-dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { toast } from "sonner";
@@ -19,7 +20,8 @@ import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
 import { ExcelImportDialog } from "./excel-import-dialog";
 import { GroupSelectedDialog, type GroupKind } from "./group-selected-dialog";
-import { ACCESSORIES_DRAWING } from "./parts-csv";
+import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE } from "./parts-csv";
+import { SCOPE_KINDS, type ImportPlan, type ImportScope, type PartKind } from "./import-scope";
 import { PartTable } from "./part-table";
 import { PartTableToolbar } from "./part-table-toolbar";
 import { PartDetailsPanel } from "./part-details-panel";
@@ -162,9 +164,7 @@ export function PartsGrid({
   const [groupOpen, setGroupOpen] = React.useState(false);
   const openGroup = (k: GroupKind) => { setGroupKind(k); setGroupOpen(true); };
   const [form, setForm] = React.useState<{ open: boolean; editing: TakeoffPartRow | null; drawingId: string }>({ open: false, editing: null, drawingId: "" });
-  const [dxfImport, setDxfImport] = React.useState({ open: false, drawingId: "" });
-  const [csvImport, setCsvImport] = React.useState({ open: false, drawingId: "" });
-  const [excelImport, setExcelImport] = React.useState({ open: false, drawingId: "" });
+  const [importOpen, setImportOpen] = React.useState<"dxf" | "csv" | "excel" | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = React.useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
@@ -176,6 +176,66 @@ export function PartsGrid({
 
   const drawingList: DrawingPick[] = drawings.map((d) => ({ id: d.id, drawingNumber: d.drawingNumber, title: d.title }));
   const drawingById = React.useMemo(() => new Map(drawings.map((d) => [d.id, d])), [drawings]);
+  const importMode = useImportMode();
+  /** The drawing each kind of part goes to (made when the import starts, if the project has none yet). */
+  const DRAWING_OF: Record<PartKind, { no: string; title: string }> = {
+    "2D": { no: "NESTING", title: "Parts from 2D Nesting" },
+    "1D": { no: "NESTING-1D", title: "Parts from 1D Nesting" },
+    ACC: { no: ACCESSORIES_DRAWING, title: ACCESSORIES_DRAWING_TITLE },
+  };
+  const KIND_NAME: Record<PartKind, string> = { "2D": "2D plates", "1D": "1D sections & pipes", ACC: "accessories" };
+
+  /**
+   * Pressing Import in the DXF / Excel / CSV dialog. When the Part List already has parts of the kinds being imported it asks
+   * "replace or add?" (Replace deletes them with an Undo, like the bulk delete); then it finds or makes the drawing for each
+   * kind (NESTING, NESTING-1D, ACCESSORIES) and hands back where each new part goes, with item numbers continuing in each.
+   */
+  const prepareImport = async (scope: ImportScope | "2d"): Promise<ImportPlan | null> => {
+    const kinds: PartKind[] = scope === "2d" ? ["2D"] : SCOPE_KINDS[scope];
+    const existing = kinds.flatMap((k) => all[k]);
+    const mode = await importMode.ask(existing.length, `part(s) (${kinds.map((k) => KIND_NAME[k]).join(" + ")})`);
+    if (mode === null) return null;
+    const gone = new Set<string>();
+    if (mode === "replace" && existing.length) {
+      const results = await Promise.all(
+        existing.map((r) =>
+          fetch(`/api/takeoff/parts/${r.part.id}`, { method: "DELETE" })
+            .then(async (res) => (res.ok ? ((await res.json().catch(() => ({}))) as { undoId?: string | null }).undoId ?? "" : null))
+            .catch(() => null),
+        ),
+      );
+      const failed = results.filter((x) => x === null).length;
+      if (failed) {
+        toast.error(`${failed} of ${existing.length} existing part(s) could not be deleted — nothing was imported`);
+        onChanged();
+        return null;
+      }
+      existing.forEach((r) => gone.add(r.part.id));
+      showUndoToast(`${existing.length} existing part(s) replaced`, projectId, results.filter((x): x is string => !!x), onChanged);
+    }
+    const slots = new Map<PartKind, { id: string; next: number }>();
+    for (const k of kinds) {
+      const want = DRAWING_OF[k];
+      let d = drawings.find((x) => x.drawingNumber.trim().toLowerCase() === want.no.toLowerCase());
+      let id = d?.id;
+      if (!id) {
+        const res = await fetch("/api/takeoff/drawings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId, drawingNumber: want.no, title: want.title, weightFromDwg: null }),
+        }).catch(() => null);
+        const made = res?.ok ? ((await res.json().catch(() => null)) as { id?: string } | null) : null;
+        if (!made?.id) {
+          toast.error(`Could not create the "${want.no}" drawing for these parts`);
+          return null;
+        }
+        id = made.id;
+      }
+      const maxNo = (d?.parts ?? []).filter((p) => !gone.has(p.id)).reduce((m, p) => Math.max(m, p.itemNo), 0);
+      slots.set(k, { id, next: maxNo + 1 });
+    }
+    return { target: (kind) => { const c = slots.get(kind)!; return { drawingId: c.id, nextItemNo: () => c.next++ }; } };
+  };
   const nextItemNoOf = (drawingId: string) => (drawingById.get(drawingId)?.parts.reduce((max, p) => Math.max(max, p.itemNo), 0) ?? 0) + 1;
 
   const openAdd = (drawingId: string) => setForm({ open: true, editing: null, drawingId });
@@ -351,12 +411,6 @@ export function PartsGrid({
     ) : <span className="text-muted-foreground/50">—</span>;
   }
 
-  const importItems = [
-    { label: "Import DXF", icon: <FileUp className="h-3.5 w-3.5" />, onPick: (id: string) => setDxfImport({ open: true, drawingId: id }) },
-    { label: "Import Excel", icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onPick: (id: string) => setExcelImport({ open: true, drawingId: id }) },
-    { label: "Import CSV", icon: <FileSpreadsheet className="h-3.5 w-3.5" />, onPick: (id: string) => setCsvImport({ open: true, drawingId: id }) },
-  ];
-  const csvDrawing = drawingById.get(csvImport.drawingId);
 
   return (
     <div>
@@ -402,7 +456,17 @@ export function PartsGrid({
             onResetColumns={() => setColumnsByTab((m) => ({ ...m, [tab]: defaultVisibleColumns(tab) }))}
             trailing={canCreate ? (
               <>
-                <DrawingMenu label="Import" icon={<FileUp className="h-4 w-4" />} drawings={drawingList} items={importItems} />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline"><FileUp className="h-4 w-4" /> Import <ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-[18rem]">
+                    <DropdownMenuItem onSelect={() => setImportOpen("dxf")}><FileUp className="h-3.5 w-3.5" /> DXF files — plates (2D Nesting)</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setImportOpen("excel")}><FileSpreadsheet className="h-3.5 w-3.5" /> Excel sheet — all parts, 1D or accessories</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setImportOpen("csv")}><FileSpreadsheet className="h-3.5 w-3.5" /> CSV — sections, pipes &amp; accessories</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <DrawingMenu label="Add Part" variant="default" icon={<Plus className="h-4 w-4" />} drawings={drawingList} onPick={openAdd} />
               </>
             ) : undefined}
@@ -499,33 +563,23 @@ export function PartsGrid({
         onRemoveDxf={(r) => handleRemoveDxf(r.part.id)}
       />
 
+      {importMode.dialog}
+
       <input ref={fileInputRef} type="file" accept=".dxf" className="hidden" onChange={handleFileChosen} />
 
-      {canCreate && dxfImport.drawingId && (
-        <DxfImportDialog open={dxfImport.open} onOpenChange={(v) => setDxfImport((s) => ({ ...s, open: v }))} drawingId={dxfImport.drawingId} onImported={onChanged} />
-      )}
-
-      {canCreate && csvImport.drawingId && (
-        <CsvImportDialog
-          open={csvImport.open}
-          onOpenChange={(v) => setCsvImport((s) => ({ ...s, open: v }))}
-          drawingId={csvImport.drawingId}
-          nextItemNo={nextItemNoOf(csvImport.drawingId)}
-          onImported={onChanged}
-          accessoriesDefault={csvDrawing?.drawingNumber === ACCESSORIES_DRAWING}
-        />
-      )}
-
-      {canCreate && excelImport.drawingId && (
-        <ExcelImportDialog
-          open={excelImport.open}
-          onOpenChange={(v) => setExcelImport((s) => ({ ...s, open: v }))}
-          projectId={projectId}
-          drawingId={excelImport.drawingId}
-          nextItemNo={nextItemNoOf(excelImport.drawingId)}
-          groupings={groupings}
-          onImported={() => { onChanged(); onGroupingsChanged?.(); }}
-        />
+      {canCreate && (
+        <>
+          <DxfImportDialog open={importOpen === "dxf"} onOpenChange={(v) => !v && setImportOpen(null)} onImported={onChanged} prepareImport={prepareImport} />
+          <CsvImportDialog open={importOpen === "csv"} onOpenChange={(v) => !v && setImportOpen(null)} onImported={onChanged} prepareImport={prepareImport} />
+          <ExcelImportDialog
+            open={importOpen === "excel"}
+            onOpenChange={(v) => !v && setImportOpen(null)}
+            projectId={projectId}
+            groupings={groupings}
+            onImported={() => { onChanged(); onGroupingsChanged?.(); }}
+            prepareImport={prepareImport}
+          />
+        </>
       )}
 
       {canCreate && form.drawingId && (

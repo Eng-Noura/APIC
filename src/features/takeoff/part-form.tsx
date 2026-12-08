@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Sigma, Pencil, Lock } from "lucide-react";
 import { toast } from "sonner";
+import { useSteelSections } from "./use-steel-sections";
 import {
   computeTakeoffPart, explainTakeoffPart, buildDefaultAreaFormula,
 } from "@/server/calc/takeoff";
@@ -190,6 +191,27 @@ export function PartForm({
   const [submitting, setSubmitting] = React.useState(false);
   const [showEquation, setShowEquation] = React.useState(false);
   const [formulaUnlocked, setFormulaUnlocked] = React.useState(false);
+  const sections = useSteelSections();
+  const [savingSection, setSavingSection] = React.useState(false);
+  // the typed profile is in the library: its weight (and paint area, if known) fill in by themselves
+  const known = f.partType === "HOT_ROLLED" ? sections.find(f.profile) : null;
+  function setProfile(value: string) {
+    const hit = sections.find(value);
+    setF((prev) => ({
+      ...prev,
+      profile: value,
+      ...(hit ? { weightPerMeter: String(hit.weightPerMeter), paintAreaPerMeter: hit.paintAreaPerMeter ? String(hit.paintAreaPerMeter) : prev.paintAreaPerMeter } : {}),
+    }));
+  }
+  async function saveSection() {
+    const w = Number(f.weightPerMeter);
+    const paint = Number(f.paintAreaPerMeter);
+    setSavingSection(true);
+    const err = await sections.save(f.profile, w, paint > 0 ? paint : null);
+    setSavingSection(false);
+    if (err) toast.error(err);
+    else toast.success(`${f.profile.trim()} saved to the section library (${w} kg/m)`);
+  }
 
   React.useEffect(() => {
     if (!open) return;
@@ -339,7 +361,24 @@ export function PartForm({
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2 space-y-1.5">
                 <Label>Profile</Label>
-                <Input value={f.profile} onChange={(e) => set("profile", e.target.value)} placeholder="e.g. IPE 120" />
+                <Input value={f.profile} onChange={(e) => setProfile(e.target.value)} placeholder="Pick from the list or type, e.g. IPE 120" list="steel-section-list" autoComplete="off" />
+                <datalist id="steel-section-list">
+                  {sections.library.map((s) => <option key={s.name} value={s.name}>{s.weightPerMeter} kg/m</option>)}
+                </datalist>
+                {known ? (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                    From the section library: {known.weightPerMeter} kg/m{known.custom ? " (your section)" : ""}. You can still change the weight below.
+                  </p>
+                ) : f.profile.trim() !== "" && Number(f.weightPerMeter) > 0 ? (
+                  <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    Not in the section library.
+                    <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={savingSection} onClick={saveSection}>
+                      Save “{f.profile.trim()}” at {f.weightPerMeter} kg/m to the library
+                    </Button>
+                  </p>
+                ) : f.profile.trim() !== "" ? (
+                  <p className="text-xs text-muted-foreground">Not in the section library — enter its weight per metre below, then you can save it for next time.</p>
+                ) : null}
               </div>
               <div className="space-y-1.5">
                 <Label>Length (m)</Label>

@@ -1,5 +1,7 @@
 "use client";
 import * as React from "react";
+import { ImportScopeSelect, inScope, kindOfPartType, type ImportScope, type PrepareImport } from "./import-scope";
+import { useSteelSections } from "./use-steel-sections";
 import { Download, FileSpreadsheet, Loader2, X, CircleCheck, CircleAlert } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -23,9 +25,9 @@ interface Row extends CsvPartRow {
 
 const TYPE_LABEL: Record<CsvPartType, string> = { HOT_ROLLED: "Hot Rolled", PIPE: "Pipe", ACCESSORY: "Accessory" };
 
-function weightOf(r: Row, unit: "mm" | "m", drawingId: string): number {
+function weightOf(r: Row, unit: "mm" | "m"): number {
   if (csvRowProblem(r)) return 0;
-  const p = csvRowToPayload(r, drawingId, 0, unit);
+  const p = csvRowToPayload(r, "", 0, unit);
   if (p.partType === "ACCESSORY") return (p.geometry.unitWeightKg ?? 0) * p.qty;
   return computeTakeoffPart({
     partType: p.partType,
@@ -38,16 +40,16 @@ function weightOf(r: Row, unit: "mm" | "m", drawingId: string): number {
 }
 
 export function CsvImportDialog({
-  open, onOpenChange, drawingId, nextItemNo, onImported, accessoriesDefault = false,
+  open, onOpenChange, onImported, prepareImport,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  drawingId: string;
-  nextItemNo: number;
   onImported: () => void;
-  /** The Accessories section: a row with no type is an accessory, not a hot-rolled section. */
-  accessoriesDefault?: boolean;
+  /** Called when Import is pressed: asks "replace or add?" when needed and says which drawing each kind of part goes to. null = cancelled. */
+  prepareImport: PrepareImport;
 }) {
+  const [scope, setScope] = React.useState<ImportScope>("1d+acc");
+  const sections = useSteelSections();
   const [rows, setRows] = React.useState<Row[]>([]);
   const [errors, setErrors] = React.useState<string[]>([]);
   const [unit, setUnit] = React.useState<"mm" | "m">("mm");
@@ -65,8 +67,14 @@ export function CsvImportDialog({
 
   async function addFile(file: File) {
     if (!/\.(csv|txt)$/i.test(file.name)) { toast.error("Please choose a .csv file"); return; }
-    const parsed = parseTakeoffCsv(await file.text(), { defaultAccessory: accessoriesDefault });
-    setRows((prev) => [...prev, ...parsed.rows.map((r) => ({ ...r, key: `c${++counter.current}`, status: "idle" as const }))]);
+    const parsed = parseTakeoffCsv(await file.text(), { defaultAccessory: scope === "acc" });
+    // a hot-rolled row without kg/m takes it from the section library (by its profile name)
+    const filled = parsed.rows.map((r) => {
+      if (r.partType !== "HOT_ROLLED" || r.weightPerMeter.trim() !== "") return r;
+      const hit = sections.find(r.profile);
+      return hit ? { ...r, weightPerMeter: String(hit.weightPerMeter) } : r;
+    });
+    setRows((prev) => [...prev, ...filled.map((r) => ({ ...r, key: `c${++counter.current}`, status: "idle" as const }))]);
     setErrors((prev) => [...prev, ...parsed.errors]);
     setUnit(parsed.lengthUnit);
   }
@@ -93,20 +101,23 @@ export function CsvImportDialog({
   }
 
   const problems = rows.map((r) => (r.status === "done" ? null : csvRowProblem(r)));
-  const importable = rows.filter((r, i) => r.status !== "done" && problems[i] === null);
-  const totalWeight = rows.reduce((s, r, i) => s + (r.status !== "done" && problems[i] === null ? weightOf(r, unit, drawingId) : 0), 0);
+  const importable = rows.filter((r, i) => r.status !== "done" && problems[i] === null && inScope(scope, kindOfPartType(r.partType)));
+  const totalWeight = rows.reduce((s, r, i) => s + (r.status !== "done" && problems[i] === null && inScope(scope, kindOfPartType(r.partType)) ? weightOf(r, unit) : 0), 0);
 
   async function runImport() {
+    const plan = await prepareImport(scope);
+    if (!plan) return;
     setBusy(true);
-    let ok = 0, failed = 0, itemNo = nextItemNo;
+    let ok = 0, failed = 0;
     for (const r of importable) {
+      const target = plan.target(kindOfPartType(r.partType));
       patch(r.key, { status: "importing", error: undefined });
       const res = await fetch("/api/takeoff/parts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(csvRowToPayload(r, drawingId, itemNo, unit)),
+        body: JSON.stringify(csvRowToPayload(r, target.drawingId, target.nextItemNo(), unit)),
       }).catch(() => null);
-      if (res?.ok) { ok++; itemNo++; patch(r.key, { status: "done" }); }
+      if (res?.ok) { ok++; patch(r.key, { status: "done" }); }
       else { failed++; patch(r.key, { status: "error", error: "Could not save this row" }); }
     }
     setBusy(false);
@@ -124,6 +135,8 @@ export function CsvImportDialog({
             For hot-rolled sections, pipes and accessories (bolts, nuts, washers). Needs a qty column, plus length for sections and pipes; accessories use unit and unit_weight_kg instead of length. Unknown columns are ignored. Plates come from DXF files.
           </DialogDescription>
         </DialogHeader>
+
+        <ImportScopeSelect value={scope} onChange={setScope} allowAll={false} disabled={busy} />
 
         <div
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -220,7 +233,7 @@ export function CsvImportDialog({
                   );
                   return (
                     <React.Fragment key={r.key}>
-                      <tr className={`border-b border-border align-top ${r.status === "done" ? "bg-emerald-500/5 opacity-70" : ""}`}>
+                      <tr className={`border-b border-border align-top ${r.status === "done" ? "bg-emerald-500/5 opacity-70" : !inScope(scope, kindOfPartType(r.partType)) ? "opacity-40" : ""}`}>
                         <td className="min-w-[160px] px-2 py-1.5">{cell("description", "")}</td>
                         <td className="px-2 py-1.5">
                           <Select disabled={locked} value={r.partType} onValueChange={(v) => patch(r.key, { partType: v as CsvPartType })}>
@@ -249,7 +262,7 @@ export function CsvImportDialog({
                             <SelectContent><SelectItem value="1">1 side</SelectItem><SelectItem value="2">2 sides</SelectItem></SelectContent>
                           </Select>
                         </td>
-                        <td className="px-2 py-1.5 text-right text-xs font-medium tabular-nums">{problems[i] === null && r.status !== "done" ? weightOf(r, unit, drawingId).toFixed(acc ? 3 : 1) : "—"}</td>
+                        <td className="px-2 py-1.5 text-right text-xs font-medium tabular-nums">{problems[i] === null && r.status !== "done" ? weightOf(r, unit).toFixed(acc ? 3 : 1) : "—"}</td>
                         <td className="px-1 py-1.5 text-center">
                           {r.status === "importing" ? <Loader2 className="mx-auto h-4 w-4 animate-spin text-muted-foreground" />
                             : r.status === "done" ? <CircleCheck className="mx-auto h-4 w-4 text-emerald-600" />

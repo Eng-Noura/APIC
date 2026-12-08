@@ -396,6 +396,21 @@ model NestingPresence {
   @@map("nesting_presence")
 }
 
+// Hot-rolled sections the company added to the section library (name + kg/m), on top of the standard tables in
+// src/server/calc/steel-sections.ts. A section saved with the name of a standard one replaces it.
+model SteelSection {
+  id                String   @id @default(cuid())
+  name              String
+  nameKey           String   @unique // the name without spaces, upper case (see sectionKey)
+  weightPerMeter    Float // kg/m
+  paintAreaPerMeter Float? // m²/m
+  createdById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("steel_sections")
+}
+
 // BOQ assemblies. Drawing -> Assembly (PartGroup) -> Part. Groups can nest (a hatch inside a wall):
 //   - without a parent, `qty` is the number of assemblies of this kind in the project;
 //   - with a parent, `qty` is the number needed PER parent assembly.

@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useImportMode } from "../import-mode-dialog";
 import { createPortal, flushSync } from "react-dom";
 import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Circle as CircleIcon, Copy, Download, Eye, FileSpreadsheet, FolderInput, Gauge, Info, Layers, Loader2, Maximize2, Minimize2, MoreVertical, PackageCheck, Plus, Recycle, Redo2, RotateCcw, Save, Scissors, Search, Shapes, Square, SlidersHorizontal, Trash2, Triangle as TriangleIcon, TriangleAlert, Undo2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -1405,6 +1406,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
   const removedIds = React.useRef<number[]>([]);
   const removedSent = React.useRef(0);
   const [groups, setGroups] = React.useState<Group[]>([]);
+  const importMode = useImportMode();
   const groupsRef = React.useRef<Group[]>([]);
   const counters = React.useRef<Counters>({ id: 0, sn: 0 });
   const [msg, setMsg] = React.useState(DEFAULT_MSG);
@@ -1615,6 +1617,16 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     setGroups(g);
   };
 
+  /** "Replace" on import: drops the current parts and any nest built from them, and numbers the new ones from #1 again. */
+  function clearGroups() {
+    removedIds.current.push(...groupsRef.current.map((x) => x.id));
+    setG([]);
+    setChecked(new Set());
+    importedIds.current = new Set();
+    counters.current = { id: counters.current.id, sn: 0 }; // ids keep growing so a removed row's id is never reused
+    clearResults();
+  }
+
   /** Drops the nesting result (and stops a running optimisation). */
   const clearResults = () => {
     runRef.current++;
@@ -1664,7 +1676,11 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
   async function confirmImport() {
     const pi = pendingImport;
     if (!pi) return;
+    const importHasParts = pi.files.some((x) => x.r.loops.length);
+    const mode = importHasParts ? await importMode.ask(groupsRef.current.length) : "add";
+    if (mode === null) return; // cancelled: the review popup stays open
     setPendingImport(null);
+    if (mode === "replace") clearGroups();
     const parsedFiles = pi.files;
     // Nothing open: the import starts a new entry in the user's history (name + date), auto-saved from now on.
     if (!workspaceId && parsedFiles.some((x) => x.r.loops.length)) {
@@ -1755,7 +1771,10 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     const { f, r, nest } = pn;
     const th = Math.max(0, Number(pn.th.replace(",", ".")) || 0);
     const material = pn.material.trim();
+    const nestMode = await importMode.ask(groupsRef.current.length);
+    if (nestMode === null) return; // cancelled: the nest popup stays open
     setPendingNest(null);
+    if (nestMode === "replace") clearGroups();
     const maxW = Math.round(Math.max(...nest.sheets.map((x) => x.W)));
     const maxH = Math.round(Math.max(...nest.sheets.map((x) => x.H)));
     // with a nest already open the new sheets are added to it (they must fit its sheet size); otherwise the sheet size follows the file
@@ -1814,8 +1833,14 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
         if (!res.ok) throw new Error("Failed to load the parts list");
         const drawings: TakeoffDrawingRow[] = await res.json();
         const wanted = onlyIds ? new Set(onlyIds) : null;
+        const mode = await importMode.ask(groupsRef.current.length);
+        if (mode === null) return;
+        const replace = mode === "replace";
+        // on "replace" the new list is built on the side and only swapped in when something was actually imported
+        const seen = replace ? new Set<string>() : importedIds.current;
+        const cnt = replace ? { id: counters.current.id, sn: 0 } : counters.current;
 
-        let gs = groupsRef.current;
+        let gs = replace ? [] : groupsRef.current;
         let text = "";
         let ok = 0;
         const skipped: string[] = [];
@@ -1832,7 +1857,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
                 : `${label}: ${part.partType} is not a plate — use the 1D tool`);
               continue;
             }
-            if (importedIds.current.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
+            if (seen.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
             if (!part.dxf) { skipped.push(`${label}: no DXF`); continue; }
             if (!part.dxf.valid) { skipped.push(`${label}: DXF invalid`); continue; }
             if (part.qty <= 0) { skipped.push(`${label}: qty is 0`); continue; }
@@ -1840,19 +1865,25 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
             if (!r.ok) { skipped.push(`${label}: could not read file`); continue; }
             const parsed = parseDXF(await r.text());
             const scale = UNIT_SCALE[part.dxf.unitsDetected ?? "mm"] ?? +units;
-            const added = addFileParts(gs, parsed.loops, label, scale, counters.current, {
+            const added = addFileParts(gs, parsed.loops, label, scale, cnt, {
               th: part.thicknessMm ?? 0,
               material: part.material ?? "",
               qty: part.qty,
             });
             gs = added.groups;
-            importedIds.current.add(part.id);
+            seen.add(part.id);
             ok++;
             const matLbl = part.material ? `${part.material}, ` : "";
             text += `${label}: ${part.qty} pcs, ${matLbl}${part.thicknessMm ?? "?"} mm → ${added.count} contour(s)\n`;
           }
         }
-        setG(gs);
+        if (ok && replace) {
+          removedIds.current.push(...groupsRef.current.map((x) => x.id));
+          counters.current = cnt;
+          importedIds.current = seen;
+          setChecked(new Set());
+        }
+        if (ok || !replace) setG(gs);
         if (ok) clearResults();
         setMsg((text + (skipped.length ? `\nSkipped:\n${skipped.join("\n")}` : "")).trim() || "Nothing to import.");
         if (ok) toast.success(`Imported ${ok} part(s) from Part List`);
@@ -1864,7 +1895,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projectId, units],
+    [projectId, units, importMode.ask],
   );
 
   // Parts sent one-by-one from the Part List tab.
@@ -4091,6 +4122,8 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {importMode.dialog}
 
       <ConfirmDialog
         open={!!pendingResize}

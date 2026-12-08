@@ -77,12 +77,13 @@ function evaluate(r: Row) {
 }
 
 export function DxfImportDialog({
-  open, onOpenChange, drawingId, onImported,
+  open, onOpenChange, onImported, prepareImport,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  drawingId: string;
   onImported: () => void;
+  /** Called when Import is pressed: asks "replace or add?" when needed and says which drawing the plates go to. null = cancelled. */
+  prepareImport: (scope: "2d") => Promise<{ target: (kind: "2D") => { drawingId: string } } | null>;
 }) {
   const [rows, setRows] = React.useState<Row[]>([]);
   const [fileErrors, setFileErrors] = React.useState<{ name: string; error: string }[]>([]);
@@ -177,6 +178,9 @@ export function DxfImportDialog({
   const totalWeight = evals.reduce((s, e) => s + (e && e.ok ? e.weightKg : 0), 0);
 
   async function runImport() {
+    const plan = await prepareImport("2d"); // the server numbers the new parts itself
+    if (!plan) return;
+    const drawingId = plan.target("2D").drawingId;
     setBusy(true);
     let ok = 0;
     let failed = 0;

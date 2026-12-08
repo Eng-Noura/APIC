@@ -1,5 +1,7 @@
 "use client";
 import * as React from "react";
+import { useSteelSections } from "./use-steel-sections";
+import { ImportScopeSelect, inScope, type ImportScope, type PrepareImport } from "./import-scope";
 import { Download, FileSpreadsheet, Loader2, X, CircleCheck, CircleAlert, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -30,17 +32,19 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; data: Re
 }
 
 export function ExcelImportDialog({
-  open, onOpenChange, projectId, drawingId, nextItemNo, groupings, onImported,
+  open, onOpenChange, projectId, groupings, onImported, prepareImport,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   projectId: string;
-  drawingId: string;
-  nextItemNo: number;
+  /** Called when Import is pressed: asks "replace or add?" when needed and says which drawing each kind of part goes to. null = cancelled. */
+  prepareImport: PrepareImport;
   /** the project's assemblies / scopes / work orders: rows are matched to them by name, missing ones are created */
   groupings: GroupingsData | null;
   onImported: () => void;
 }) {
+  const [scope, setScope] = React.useState<ImportScope>("all");
+  const sections = useSteelSections();
   const [rows, setRows] = React.useState<Row[]>([]);
   const [warnings, setWarnings] = React.useState<string[]>([]);
   const [fileName, setFileName] = React.useState("");
@@ -58,7 +62,7 @@ export function ExcelImportDialog({
     if (!/\.xlsx$/i.test(file.name)) { toast.error("Please choose an .xlsx file (the SteelFlow template)"); return; }
     setReading(true);
     try {
-      const res = parseExcelParts(await readExcelSheets(await file.arrayBuffer()));
+      const res = parseExcelParts(await readExcelSheets(await file.arrayBuffer()), (p) => sections.find(p));
       setRows(res.rows.map((r, i) => ({ ...r, key: `x${i}`, status: "idle" as const })));
       setWarnings(res.warnings);
       setFileName(file.name);
@@ -72,7 +76,7 @@ export function ExcelImportDialog({
   const setsOf = (code: string) => existingAsm(code)?.qty ?? setsForAssembly(rows, code);
   const totalQty = (r: Row) => (r.assembly ? r.qtyPerSet * setsOf(r.assembly) : r.qtyPerSet);
 
-  const ready = rows.filter((r) => r.status !== "done" && !r.problem);
+  const ready = rows.filter((r) => r.status !== "done" && !r.problem && inScope(scope, r.kind));
   const newAssemblies = [...new Set(ready.filter((r) => r.assembly && !existingAsm(r.assembly)).map((r) => r.assembly.toLowerCase()))];
   const keptAssemblies = [...new Set(ready.filter((r) => r.assembly).map((r) => r.assembly))].filter((c) => {
     const a = existingAsm(c);
@@ -82,8 +86,10 @@ export function ExcelImportDialog({
   const problems = rows.filter((r) => r.problem && r.status !== "done").length;
 
   async function runImport() {
+    const plan = await prepareImport(scope);
+    if (!plan) return;
     setBusy(true);
-    let ok = 0, failed = 0, itemNo = nextItemNo;
+    let ok = 0, failed = 0;
     const asmId = new Map<string, string>();
     const savedIds: { scope: Map<string, string[]>; workOrder: Map<string, string[]> } = { scope: new Map(), workOrder: new Map() };
 
@@ -101,14 +107,15 @@ export function ExcelImportDialog({
       const gid = r.assembly ? asmId.get(r.assembly.toLowerCase()) : undefined;
       if (r.assembly && !gid) { failed++; patch(r.key, { status: "error", error: `Could not create the assembly "${r.assembly}"` }); continue; }
       const body = r.body!;
+      const target = plan.target(r.kind);
       const res = await post("/api/takeoff/parts", {
-        drawingId, itemNo, description: r.description, material: body.material, side: body.side, paintSides: body.paintSides,
+        drawingId: target.drawingId, itemNo: target.nextItemNo(), description: r.description, material: body.material, side: body.side, paintSides: body.paintSides,
         qty: totalQty(r), buyWeightKg: null, partType: body.partType, thicknessMm: body.thicknessMm, geometry: body.geometry,
         areaFormula: body.areaFormula, remark: r.remark || null,
         ...(gid ? { groupId: gid, qtyPerAssembly: r.qtyPerSet } : {}), ...(r.pos ? { posNo: r.pos } : {}),
       });
       if (res.ok) {
-        ok++; itemNo++; patch(r.key, { status: "done" });
+        ok++; patch(r.key, { status: "done" });
         const id = res.data?.id;
         if (typeof id === "string") {
           if (r.scope) savedIds.scope.set(r.scope, [...(savedIds.scope.get(r.scope) ?? []), id]);
@@ -151,6 +158,8 @@ export function ExcelImportDialog({
             Download the template, fill the sheet you need (2D Parts, 1D Parts, Accessories), save it in Excel and upload it here. Nothing is saved until you press Import.
           </DialogDescription>
         </DialogHeader>
+
+        <ImportScopeSelect value={scope} onChange={setScope} allowAll disabled={busy} />
 
         <div className="flex flex-wrap items-center gap-3">
           <Button asChild variant="outline" size="sm">
@@ -209,7 +218,7 @@ export function ExcelImportDialog({
                   const locked = r.status === "done" || r.status === "importing";
                   return (
                     <React.Fragment key={r.key}>
-                      <tr className={`border-b border-border align-top ${r.status === "done" ? "bg-emerald-500/5 opacity-70" : r.problem ? "bg-destructive/5" : ""}`}>
+                      <tr className={`border-b border-border align-top ${r.status === "done" ? "bg-emerald-500/5 opacity-70" : r.problem ? "bg-destructive/5" : !inScope(scope, r.kind) ? "opacity-40" : ""}`}>
                         <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted-foreground">{r.sheet} · {r.row}</td>
                         <td className="px-2 py-1.5">{r.assembly || "-"}</td>
                         <td className="px-2 py-1.5">{r.pos || "-"}</td>

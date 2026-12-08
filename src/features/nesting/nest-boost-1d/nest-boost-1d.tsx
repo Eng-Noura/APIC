@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useImportMode } from "../import-mode-dialog";
 import { ChevronDown, Download, FileSpreadsheet, FolderInput, Gauge, Loader2, PackageCheck, Plus, Recycle, Ruler, Scissors, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useTakeoffProject } from "@/features/takeoff/project-context";
@@ -248,6 +249,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   // tick several part rows and remove them together
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
   const [confirmBulk, setConfirmBulk] = React.useState(false);
+  const importMode = useImportMode();
   // the whole list of layout drawings can be folded away with one button; a new optimization shows it again
   const [layoutsHidden, setLayoutsHidden] = React.useState(false);
 
@@ -325,6 +327,17 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     setStatus("");
   };
 
+  /** "Replace" on import: drops the current parts (the stock rows stay) and numbers the new ones from #1 again. */
+  function clearPieces() {
+    removedIds.current.push(...piecesRef.current.map((p) => p.id));
+    piecesRef.current = [];
+    pieceCounters.current = { id: pieceCounters.current.id, sn: 0 }; // ids keep growing so a removed row's id is never reused
+    importedIds.current = new Set();
+    setPieces([]);
+    setSelectedIds(new Set());
+    setResult(null);
+  }
+
   /** Reads one or many DXF drawings and adds one part per file (cut length = longer side of the outline). */
   async function handleDxf(files: File[]) {
     files = files.filter((f) => /\.dxf$/i.test(f.name));
@@ -337,7 +350,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
       const scale = dxfUnits === "auto" ? null : Number(dxfUnits);
       const parsedDxf: { f: File; r: ReturnType<typeof dxfToPiece> }[] = [];
       for (const f of files) parsedDxf.push({ f, r: dxfToPiece(await f.text(), f.name, scale) });
-      await ensureWorkspaceFor(parsedDxf.some((x) => !("error" in x.r)), parsedDxf.find((x) => !("error" in x.r))?.f.name);
+      const anyDxf = parsedDxf.some((x) => !("error" in x.r));
+      const dxfMode = anyDxf ? await importMode.ask(piecesRef.current.length) : "add";
+      if (dxfMode === null) return;
+      await ensureWorkspaceFor(anyDxf, parsedDxf.find((x) => !("error" in x.r))?.f.name);
+      if (dxfMode === "replace") clearPieces();
       let next = piecesRef.current;
       const lines: string[] = [];
       let added = 0;
@@ -421,7 +438,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     const lines: string[] = [];
     const parsedCsv: { f: File; r: ReturnType<typeof parsePartsCsv> }[] = [];
     for (const f of files) parsedCsv.push({ f, r: parsePartsCsv(await f.text()) });
-    await ensureWorkspaceFor(parsedCsv.some((x) => x.r.pieces.length > 0), parsedCsv.find((x) => x.r.pieces.length > 0)?.f.name);
+    const anyCsv = parsedCsv.some((x) => x.r.pieces.length > 0);
+    const csvMode = anyCsv ? await importMode.ask(piecesRef.current.length) : "add";
+    if (csvMode === null) return;
+    await ensureWorkspaceFor(anyCsv, parsedCsv.find((x) => x.r.pieces.length > 0)?.f.name);
+    if (csvMode === "replace") clearPieces();
     let next: Piece1D[] = piecesRef.current;
     for (const { f, r } of parsedCsv) {
       for (const p of r.pieces) next = addPiece(next, p, pieceCounters.current);
@@ -454,7 +475,13 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
         if (!res.ok) throw new Error("Failed to load the parts list");
         const drawings: TakeoffDrawingRow[] = await res.json();
         const wanted = onlyIds ? new Set(onlyIds) : null;
-        let next = piecesRef.current;
+        const mode = await importMode.ask(piecesRef.current.length);
+        if (mode === null) return;
+        const replace = mode === "replace";
+        // on "replace" the new list is built on the side and only swapped in when something was actually imported
+        let next = replace ? [] : piecesRef.current;
+        const seen = replace ? new Set<string>() : importedIds.current;
+        const counters = replace ? { id: pieceCounters.current.id, sn: 0 } : pieceCounters.current;
         let ok = 0;
         const done: string[] = [];
         const skipped: string[] = [];
@@ -465,17 +492,23 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
             const label = partListLabel(d.drawingNumber, part.itemNo, part.description);
             // a part that was made FROM this nest (Part List took it from here) is already in the nest: sending it back would duplicate it
             if (part.nestKind === "1D" && part.nestPartId !== null) { skipped.push(`${label}: it came from this nest`); continue; }
-            if (importedIds.current.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
+            if (seen.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
             const r = partTo1DPiece(part);
             if ("error" in r) { skipped.push(`${label}: ${r.error}`); continue; }
             // `partId` marks the piece as coming from this part, so Part List never takes it back as a new part
-            next = addPiece(next, { ...r.piece, name: label, partId: part.id }, pieceCounters.current);
-            importedIds.current.add(part.id);
+            next = addPiece(next, { ...r.piece, name: label, partId: part.id }, counters);
+            seen.add(part.id);
             ok++;
             done.push(`${label}: ${r.piece.qty} × ${r.piece.length} mm ${r.piece.profile}`);
           }
         }
         if (ok) {
+          if (replace) {
+            removedIds.current.push(...piecesRef.current.map((p) => p.id));
+            pieceCounters.current = counters;
+            importedIds.current = seen;
+            setSelectedIds(new Set());
+          }
           piecesRef.current = next;
           setPieces(next);
           ensureSourcesFor(next);
@@ -489,7 +522,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
         setImporting(false);
       }
     },
-    [projectId],
+    [projectId, importMode.ask],
   );
 
   // Parts sent one-by-one from the Part List tab.
@@ -1252,6 +1285,8 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
           </div>
         </div>
       )}
+
+      {importMode.dialog}
 
       <ConfirmDialog
         open={confirmBulk}

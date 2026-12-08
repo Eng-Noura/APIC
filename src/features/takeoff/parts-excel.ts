@@ -229,7 +229,11 @@ export function shapeToPart(shape: ShapeName, thkMm: number | null, s: ShapeInpu
 }
 
 // ------------------------------------------------------------------------------------------------ reading a workbook
-export function parseExcelParts(sheets: ExcelSheetData[]): ExcelParseResult {
+export function parseExcelParts(
+  sheets: ExcelSheetData[],
+  /** the section library: a Hot Rolled row with no kg / m (or paint area) takes it from here by its profile name */
+  lookup?: (profile: string) => { weightPerMeter: number; paintAreaPerMeter?: number | null } | null,
+): ExcelParseResult {
   const out: ExcelRow[] = [];
   const warnings: string[] = [];
   const sheetsRead: string[] = [];
@@ -294,10 +298,12 @@ export function parseExcelParts(sheets: ExcelSheetData[]): ExcelParseResult {
         const type = label.toLowerCase().replace(/\s+/g, "");
         const length = num(cell(r, "length"));
         if (type === "hotrolled") {
-          const profile = text(cell(r, "profile")), kg = num(cell(r, "kgPerM"));
-          if (!profile || length === null || kg === null || !(kg > 0) || !(length > 0)) { fail("Hot Rolled needs Profile, Length and kg / m"); continue; }
+          const profile = text(cell(r, "profile"));
+          const lib = lookup?.(profile) ?? null;
+          const kg = num(cell(r, "kgPerM")) ?? lib?.weightPerMeter ?? null;
+          if (!profile || length === null || kg === null || !(kg > 0) || !(length > 0)) { fail("Hot Rolled needs Profile, Length and kg / m (or a profile that is in the section library)"); continue; }
           if (length < 20) { fail("Length is under 20 mm - is it in metres? Use mm"); continue; }
-          const paintArea = num(cell(r, "paintArea"));
+          const paintArea = num(cell(r, "paintArea")) ?? lib?.paintAreaPerMeter ?? null;
           out.push({ ...base, body: { partType: "HOT_ROLLED", thicknessMm: null, areaFormula: null, geometry: { profile, length: length / 1000, weightPerMeter: kg, paintAreaPerMeter: paintArea !== null && paintArea > 0 ? paintArea : null }, ...common }, problem: null });
         } else if (type === "pipe") {
           const od = num(cell(r, "od")), wall = num(cell(r, "wall")), override = num(cell(r, "areaOverride"));
