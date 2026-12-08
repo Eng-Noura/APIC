@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ChevronDown, Download, FileSpreadsheet, FolderInput, Gauge, Loader2, PackageCheck, Plus, Recycle, Ruler, Scissors, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, FileSpreadsheet, FolderInput, Gauge, Loader2, PackageCheck, Plus, Recycle, Ruler, Scissors, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useTakeoffProject } from "@/features/takeoff/project-context";
 import type { TakeoffDrawingRow } from "@/features/takeoff/types";
@@ -119,6 +119,8 @@ function LayoutCard({
   S,
   onResize,
   onReset,
+  collapsed,
+  onToggle,
 }: {
   index: number;
   bar: Bar;
@@ -126,6 +128,8 @@ function LayoutCard({
   S: Settings1D;
   onResize: (l: number) => void;
   onReset: () => void;
+  collapsed: boolean;
+  onToggle: () => void;
 }) {
   const L = bar.length ?? bar.sourceLength;
   const st = barStats(bar, S);
@@ -138,7 +142,16 @@ function LayoutCard({
   }
   return (
     <div className="rounded-lg border border-border p-3">
-      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <div className={`${collapsed ? "" : "mb-1 "}flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground`}>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          title={collapsed ? "Show the bar drawing" : "Hide the bar drawing"}
+          className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-muted"
+        >
+          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
         <span>
           <b className="text-foreground">
             Layout {index + 1} — {bar.profile || "profile ?"} {bar.material ? `— ${bar.material}` : ""}
@@ -146,6 +159,7 @@ function LayoutCard({
           — × {repeat} bar(s) • {st.pieces} pcs/bar • rest {st.rest} mm{st.isRemnant ? " (reusable)" : ""} • utilization{" "}
           {st.utilization.toFixed(1)}%
         </span>
+        {!collapsed && (<>
         <span className="flex items-center gap-1">
           Cut length
           <Input
@@ -166,7 +180,9 @@ function LayoutCard({
             Reset to stock length
           </Button>
         )}
+        </>)}
       </div>
+      {!collapsed && (<>
       <BarStrip b={bar} S={S} />
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         {[...legend.values()].map(({ piece, n }) => (
@@ -179,6 +195,7 @@ function LayoutCard({
           <span className="h-2.5 w-2.5 rounded-sm bg-muted ring-1 ring-border" /> trim
         </span>
       </div>
+      </>)}
     </div>
   );
 }
@@ -248,6 +265,8 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   // tick several part rows and remove them together
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
   const [confirmBulk, setConfirmBulk] = React.useState(false);
+  // layouts whose bar drawing is folded away (by layout number); a new optimization starts with everything open
+  const [collapsedLayouts, setCollapsedLayouts] = React.useState<Set<number>>(new Set());
 
   const [pieceForm, setPieceForm] = React.useState<{ name: string; profile: string; material: string; length: string; qty: string; partType: PartType1D }>({
     name: "", profile: "", material: "", length: "", qty: "1", partType: DEFAULT_PART_TYPE_1D,
@@ -281,6 +300,9 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   // Layout only: which tab of the left rail / of the lower panel is open (every tab stays mounted)
   const [railTab, setRailTab] = React.useState<"import" | "settings">("import");
   const [mainTab, setMainTab] = React.useState<"parts" | "stock">("parts");
+  React.useEffect(() => {
+    setCollapsedLayouts(new Set());
+  }, [result]);
   const [, bumpV] = React.useReducer((v: number) => v + 1, 0);
 
   /**
@@ -865,10 +887,20 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                     </div>
                   </>
                 )}
-                <p className="text-xs text-muted-foreground">
-                  <Scissors className="mr-1 inline h-3 w-3" />
-                  {result.layouts.length} distinct layout(s), {summary?.bars ?? 0} bar(s) total.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    <Scissors className="mr-1 inline h-3 w-3" />
+                    {result.layouts.length} distinct layout(s), {summary?.bars ?? 0} bar(s) total.
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" className="h-7" onClick={() => setCollapsedLayouts(new Set(result.layouts.map((_, i) => i)))}>
+                      <ChevronsDownUp /> Collapse all
+                    </Button>
+                    <Button variant="ghost" size="sm" className="h-7" onClick={() => setCollapsedLayouts(new Set())}>
+                      <ChevronsUpDown /> Expand all
+                    </Button>
+                  </div>
+                </div>
                 {result.layouts.map((l, i) => (
                   <LayoutCard
                     key={i}
@@ -876,6 +908,15 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                     bar={l.bars[0]}
                     repeat={l.repeat}
                     S={resS}
+                    collapsed={collapsedLayouts.has(i)}
+                    onToggle={() =>
+                      setCollapsedLayouts((prev) => {
+                        const n = new Set(prev);
+                        if (n.has(i)) n.delete(i);
+                        else n.add(i);
+                        return n;
+                      })
+                    }
                     onResize={(len) => {
                       l.bars.forEach((b) => resizeBar(b, resS, len));
                       bumpV();

@@ -27,7 +27,7 @@ describe("1D report", () => {
     const result = runOptimize1D(pieces, sources, S);
     const blob = await buildReport1D({ projectName: "P1", result, S, pieces, sources, renderBar: () => ({ dataUrl: PNG, width: 1200, height: 44 }) });
     const wb = await load(blob);
-    expect(wb.worksheets.map((w) => w.name)).toEqual(["Summary", "Layouts", "Cut list", "Parts", "Layout images"]);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["Summary", "Layouts", "Remnants", "Cut list", "Parts", "Layout images"]);
     const parts = wb.getWorksheet("Parts")!;
     // required 4+3, all cut
     expect(parts.getRow(2).getCell(6).value).toBe(4);

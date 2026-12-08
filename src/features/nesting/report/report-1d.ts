@@ -103,6 +103,33 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
     { label: "TOTAL" },
   );
 
+  // Remnants per stock source (every source row, even an unused one): what is left of it, to reuse later.
+  const bySource = sources.map((src) => {
+    const mine = layouts.filter((x) => x.b.sourceId === src.id);
+    const used = mine.reduce((n, x) => n + x.repeat, 0);
+    const rem = mine.filter((x) => x.remnant > 0);
+    const remCount = rem.reduce((n, x) => n + x.repeat, 0);
+    const remLen = rem.reduce((n, x) => n + x.remnant * x.repeat, 0);
+    return { src, used, remCount, remLen, longest: rem.length ? Math.max(...rem.map((x) => x.remnant)) : 0, shortest: rem.length ? Math.min(...rem.map((x) => x.remnant)) : 0 };
+  });
+  r = addTitle(ws, r + 1, "Reusable remnants by stock source", 12);
+  r = addTable(
+    ws, r,
+    [
+      { header: "Profile", width: 24 }, { header: "Material", width: 18 },
+      { header: "Source bar (mm)", fmt: "#,##0" }, { header: "Stock qty" }, { header: "Bars used", sum: true },
+      { header: "Bars left in stock" },
+      { header: "Remnant pieces", sum: true }, { header: "Remnant total (m)", fmt: "#,##0.000", sum: true },
+      { header: "Longest remnant (mm)", fmt: "#,##0" }, { header: "Shortest remnant (mm)", fmt: "#,##0" },
+    ],
+    bySource.map(({ src, used, remCount, remLen, longest, shortest }) => [
+      src.profile || "—", src.material || "—", Math.round(src.length),
+      src.qty === null ? "∞" : src.qty, used, src.qty === null ? "∞" : Math.max(0, src.qty - used),
+      remCount, m(remLen), longest ? Math.round(longest) : null, shortest ? Math.round(shortest) : null,
+    ]),
+    { label: "TOTAL" },
+  );
+
   if (result.skip.length || result.problems.length) {
     r = addTitle(ws, r, "Not nested / warnings", 12);
     for (const t of [...result.skip, ...result.problems]) ws.getCell(r++, 1).value = t;
@@ -124,6 +151,32 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
       Math.round(x.partsLen), Math.round(x.waste), Math.round(x.remnant), Math.round(x.netScrap),
       pct(x.partsLen, x.L), pct(x.netScrap, x.L),
     ]),
+    { label: "TOTAL" },
+  );
+
+  // ------------------------------------------------------------- Remnants
+  // One line per (source bar, remnant length): how many leftovers of that size you will have, ready to reuse.
+  const remMap = new Map<string, { src: Source1D | undefined; b: (typeof layouts)[number]["b"]; len: number; qty: number; layouts: number[] }>();
+  for (const x of layouts) {
+    if (!(x.remnant > 0)) continue;
+    const k = `${x.b.sourceId}|${Math.round(x.remnant)}`;
+    const cur = remMap.get(k) ?? { src: sources.find((s) => s.id === x.b.sourceId), b: x.b, len: Math.round(x.remnant), qty: 0, layouts: [] };
+    cur.qty += x.repeat;
+    cur.layouts.push(x.no);
+    remMap.set(k, cur);
+  }
+  const wsR = wb.addWorksheet(nm("Remnants"), { views: [{ state: "frozen", ySplit: 1 }] });
+  addTable(
+    wsR, 1,
+    [
+      { header: "Profile", width: 22 }, { header: "Material", width: 16 },
+      { header: "Source bar (mm)", fmt: "#,##0" }, { header: "Source #" },
+      { header: "Remnant length (mm)", fmt: "#,##0" }, { header: "Qty", sum: true },
+      { header: "Total length (m)", fmt: "#,##0.000", sum: true }, { header: "From layout #", width: 24 },
+    ],
+    [...remMap.values()]
+      .sort((a, c) => (a.b.profile || "").localeCompare(c.b.profile || "") || (a.b.material || "").localeCompare(c.b.material || "") || c.len - a.len)
+      .map((x) => [x.b.profile || "—", x.b.material || "—", Math.round(x.b.sourceLength), x.src ? x.src.sn : null, x.len, x.qty, m(x.len * x.qty), x.layouts.join(", ")]),
     { label: "TOTAL" },
   );
 
