@@ -70,7 +70,10 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
  * Returns the size in mm, or null when the shape is not a plain rectangle.
  */
 export function plainRectangleMm(part: { partType: string; geometry: Record<string, unknown> | null; areaFormula: string | null }): { l: number; w: number } | null {
-  if (part.partType !== "PLATE" || part.areaFormula) return null;
+  if (part.partType !== "PLATE") return null;
+  // The server stores "width*length" on every plain plate, so only a DIFFERENT typed area (e.g. a triangle) rules a rectangle out.
+  const af = (part.areaFormula ?? "").replace(/\s+/g, "").toLowerCase();
+  if (af && af !== "width*length" && af !== "length*width") return null;
   const g = (part.geometry ?? {}) as Record<string, unknown>;
   if (typeof g.cutoffFormula === "string" && g.cutoffFormula.trim()) return null;
   const l = Math.round(num(g.length) * 1e6) / 1e3; // m -> mm, trimmed of float noise

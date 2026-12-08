@@ -14,6 +14,12 @@ describe("send imported parts to nesting", () => {
     expect(plainRectangleMm(plate({ length: 1, width: 1, cutoffFormula: "0.01+0.02" }))).toBeNull();
     expect(plainRectangleMm(plate({ length: 1, width: 1 }, "0.5"))).toBeNull();
   });
+  it("the default width*length formula still counts as a rectangle", () => {
+    expect(plainRectangleMm(plate({ length: 0.26, width: 0.26 }, "width*length"))).toEqual({ l: 260, w: 260 });
+    expect(plainRectangleMm(plate({ length: 0.26, width: 0.26 }, " Length * Width "))).toEqual({ l: 260, w: 260 });
+    expect(plainRectangleMm(plate({ length: 1, width: 1 }, "width*length/2"))).toBeNull();
+    expect(plainRectangleMm(plate({ length: 1, width: 1, cutoffFormula: "0.1" }, "width*length-(0.1)"))).toBeNull();
+  });
   it("a rectangular plate without a DXF is nestable", () => {
     const row = { ...plate({ length: 0.26, width: 0.26 }), qty: 28, dxf: null } as never;
     expect(isNestable(row)).toBe(true);
