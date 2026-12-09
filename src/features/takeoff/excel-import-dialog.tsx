@@ -77,7 +77,8 @@ export function ExcelImportDialog({
   // ------------------------------------------------------------------------------------------ what is going to happen
   const existingAsm = (code: string) => groupings?.assemblies.find((a) => same(a.code, code)) ?? null;
   const setsOf = (code: string) => existingAsm(code)?.qty ?? setsForAssembly(rows, code);
-  const totalQty = (r: Row) => (r.assembly ? r.qtyPerSet * setsOf(r.assembly) : r.qtyPerSet);
+  // total quantity = Qty / set x Sets. A row with no Assembly name still uses its own Sets (it was ignored before, so such a row came in as Qty / set only).
+  const totalQty = (r: Row) => r.qtyPerSet * (r.assembly ? setsOf(r.assembly) : (r.sets ?? 1));
 
   const ready = rows.filter((r) => r.status !== "done" && !r.problem && inScope(scope, r.kind));
   const newAssemblies = [...new Set(ready.filter((r) => r.assembly && !existingAsm(r.assembly)).map((r) => r.assembly.toLowerCase()))];
