@@ -43,6 +43,8 @@ describe("nest DXF export", () => {
     expect(nest.sheets).toHaveLength(5);
     expect(nest.stray).toBe(0);
     expect(parseDXF(withBom).labels.every((l) => l.qty === undefined)).toBe(true);
+    expect(withBom).toContain("0\nLINE\n8\nBOM_TABLE"); // real grid lines, on their own layer
+    expect(parseDXF(withBom).loops).toHaveLength(parseDXF(buildDxf(sheets, S)).loops.length);
   });
   it("is unchanged without the bom option", () => {
     expect(buildDxf(sheets, S)).not.toContain("BOM - PARTS");

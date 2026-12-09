@@ -558,6 +558,7 @@ export function parseDXF(text: string): {
   const all = (e: Ent, c: number) => e.d.filter((a) => a[0] === c).map((a) => +a[1]);
 
   for (const e of E) {
+    if (e.d.some((a) => a[0] === 8 && a[1] === BOM_LAYER)) continue; // BOM table written by buildDxf: not geometry
     let p: Pt[] | null = null;
     let cl = false;
     if (e.t === "TEXT" || e.t === "MTEXT") {
@@ -3016,34 +3017,58 @@ export interface DxfBomOptions {
   groups?: Group[];
 }
 
+/** Layer of the BOM tables. parseDXF ignores everything on it, so the table lines are never imported as parts. */
+export const BOM_LAYER = "BOM_TABLE";
+
 /**
- * Draws a table of text rows (no lines, so the drawing still re-imports: lines would be read as contours).
- * Returns the y below the table. Columns are sized from their longest text.
+ * Draws a real table (grid lines + text in cells) on the BOM layer. `emit` appends raw DXF.
+ * Columns are sized from their longest text. Returns the y below the table.
  */
 function dxfTable(
-  txt: (str: string, x: number, y: number, h: number, color?: number) => void,
-  x0: number, y0: number, t: number, title: string, head: string[], rows: { cells: string[]; color?: number }[],
+  emit: (raw: string) => void,
+  x0: number, y0: number, t: number, title: string, head: string[], rows: { cells: string[]; color?: number; bold?: boolean }[],
 ): number {
-  const h = t * 0.8;
-  const w = head.map((c, i) => Math.max(c.length, ...rows.map((r) => r.cells[i].length)) * h * 0.75 + h * 2);
-  let y = y0;
-  txt(title, x0, y, t * 1.3, 7);
-  y -= t * 2;
-  let x = x0;
-  head.forEach((c, i) => { txt(c, x, y, h, 7); x += w[i]; });
-  y -= h * 1.9;
-  for (const r of rows) {
-    x = x0;
-    r.cells.forEach((c, i) => { txt(c, x, y, h, i === 0 && r.color ? r.color : 7); x += w[i]; });
-    y -= h * 1.7;
+  const h = t * 0.8; // text height
+  const rh = h * 2; // row height
+  const w = head.map((c, i) => Math.max(c.length, ...rows.map((r) => r.cells[i].length)) * h * 0.75 + h * 1.4);
+  const W = w.reduce((a, b) => a + b, 0);
+  const text = (str: string, x: number, y: number, ht: number, color: number) => {
+    const clean = str.replace(/[\r\n]+/g, " ").replace(/[^\x20-\x7E]/g, "?");
+    emit(`0\nTEXT\n8\n${BOM_LAYER}\n62\n${color}\n10\n${x.toFixed(3)}\n20\n${y.toFixed(3)}\n30\n0.0\n40\n${ht.toFixed(3)}\n1\n${clean}\n`);
+  };
+  const line = (xa: number, ya: number, xb: number, yb: number, color = 8) =>
+    emit(`0\nLINE\n8\n${BOM_LAYER}\n62\n${color}\n10\n${xa.toFixed(3)}\n20\n${ya.toFixed(3)}\n30\n0.0\n11\n${xb.toFixed(3)}\n21\n${yb.toFixed(3)}\n31\n0.0\n`);
+
+  text(title, x0, y0, t * 1.3, 7);
+  const top = y0 - t * 0.8;
+  const all = [{ cells: head, header: true, color: undefined as number | undefined, bold: true }, ...rows.map((r) => ({ ...r, header: false }))];
+  const bottom = top - all.length * rh;
+  // horizontal lines (the one under the header and above the TOTAL row are drawn in white)
+  for (let i = 0; i <= all.length; i++) {
+    const strong = i === 0 || i === 1 || i === all.length || (i === all.length - 1 && all[i]?.bold);
+    line(x0, top - i * rh, x0 + W, top - i * rh, strong ? 7 : 8);
   }
-  return y - t;
+  // vertical lines
+  let x = x0;
+  for (let i = 0; i <= w.length; i++) {
+    line(x, top, x, bottom, i === 0 || i === w.length ? 7 : 8);
+    if (i < w.length) x += w[i];
+  }
+  // cell text
+  all.forEach((r, ri) => {
+    let cx = x0;
+    r.cells.forEach((c, i) => {
+      text(c, cx + h * 0.5, top - ri * rh - rh + h * 0.5, h, r.header ? 2 : i === 0 && r.color ? r.color : 7);
+      cx += w[i];
+    });
+  });
+  return bottom - t * 1.5;
 }
 
 /** BOM tables for the nest: every part (no., size, qty, colour, weight, area) and the raw-material sources used. */
 function dxfBom(
   sheets: Sheet[], S: Settings, opts: DxfBomOptions, colourOf: Map<string, number>,
-  txt: (str: string, x: number, y: number, h: number, color?: number) => void, t: number, yTop: number,
+  emit: (raw: string) => void, t: number, yTop: number,
 ): number {
   const f = (n: number, d = 2) => (Math.round(n * 10 ** d) / 10 ** d).toFixed(d);
   // ---- parts
@@ -3058,7 +3083,7 @@ function dxfBom(
   for (const g of opts.groups ?? []) required.set(snText(g), g.qty);
   const sorted = [...parts].sort((a, b) => (parseInt(a[0], 10) || 0) - (parseInt(b[0], 10) || 0) || a[0].localeCompare(b[0]));
   let tA = 0, tW = 0, tN = 0;
-  const partRows = sorted.map(([sn, { g, n }]) => {
+  const partRows: { cells: string[]; color?: number; bold?: boolean }[] = sorted.map(([sn, { g, n }]) => {
     const areaEach = g.area / 1e6;
     const kgEach = g.th > 0 ? areaEach * g.th * BOM_DENSITY : 0;
     tN += n; tA += areaEach * n; tW += kgEach * n;
@@ -3072,7 +3097,7 @@ function dxfBom(
       ],
     };
   });
-  partRows.push({ color: 7, cells: ["TOTAL", "", "", "", "", String(tN), "", "", f(tA, 3), "", f(tW)] });
+  partRows.push({ color: 7, bold: true, cells: ["TOTAL", "", "", "", "", String(tN), "", "", f(tA, 3), "", f(tW)] });
 
   // ---- raw material sources: one row per material + thickness + stock size
   const src = new Map<string, { mat: string; th: number; W: number; H: number; stockQty: string; used: number; m2: number; kg: number }>();
@@ -3087,18 +3112,18 @@ function dxfBom(
     src.set(k, e);
   }
   let sU = 0, sA = 0, sK = 0;
-  const srcRows = [...src.values()].sort((a, b) => a.th - b.th || a.mat.localeCompare(b.mat)).map((e) => {
+  const srcRows: { cells: string[]; color?: number; bold?: boolean }[] = [...src.values()].sort((a, b) => a.th - b.th || a.mat.localeCompare(b.mat)).map((e) => {
     sU += e.used; sA += e.m2; sK += e.kg;
     return { cells: [e.mat || "-", e.th > 0 ? String(e.th) : "-", `${e.W} x ${e.H}`, e.stockQty, String(e.used), f(e.m2, 3), e.th > 0 ? f(e.kg) : "-"] };
   });
-  srcRows.push({ cells: ["TOTAL", "", "", "", String(sU), f(sA, 3), f(sK)] });
+  srcRows.push({ bold: true, cells: ["TOTAL", "", "", "", String(sU), f(sA, 3), f(sK)] });
 
-  const rowsH = (n: number) => t * 2 + t * 0.8 * 1.9 + n * t * 0.8 * 1.7 + t;
+  const rowsH = (n: number) => t * 0.8 + (n + 1) * t * 0.8 * 2 + t * 1.5 + t * 1.3;
   // draw upwards from yTop: sources table is the upper one, parts table below it
   const hP = rowsH(partRows.length), hS = rowsH(srcRows.length);
   const top = yTop + hP + hS + t * 2;
-  let y = dxfTable(txt, 0, top, t, "RAW MATERIAL SOURCES (stock sheets used)", ["Material", "Thk mm", "Stock size mm", "Stock qty", "Sheets used", "Area m2", "Weight kg"], srcRows);
-  y = dxfTable(txt, 0, y - t, t, "BOM - PARTS (sizes = bounding box; area / weight per part and total)", ["Part", "Name", "Size mm", "Thk mm", "Material", "Qty", "Colour", "Area ea m2", "Area tot m2", "Wt ea kg", "Wt tot kg"], partRows);
+  let y = dxfTable(emit, 0, top, t, "RAW MATERIAL SOURCES (stock sheets used)", ["Material", "Thk mm", "Stock size mm", "Stock qty", "Sheets used", "Area m2", "Weight kg"], srcRows);
+  y = dxfTable(emit, 0, y - t, t, "BOM - PARTS (sizes = bounding box; area / weight per part and total)", ["Part", "Name", "Size mm", "Thk mm", "Material", "Qty", "Colour", "Area ea m2", "Area tot m2", "Wt ea kg", "Wt tot kg"], partRows);
   return top;
 }
 
@@ -3187,7 +3212,7 @@ export function buildDxf(sheets: Sheet[], S: Settings, opts: DxfBomOptions & { b
     }
     y -= t * 2.5;
   }
-  if (opts.bom && sheets.some((sh) => sh.items.length)) dxfBom(sheets, S, opts, colourOf, (a, b, c, d, e) => txt(a, b, c, d, e), t, t * 3);
+  if (opts.bom && sheets.some((sh) => sh.items.length)) dxfBom(sheets, S, opts, colourOf, (raw) => { s += raw; }, t, t * 3);
   s += "0\nENDSEC\n0\nEOF\n";
   return s;
 }
