@@ -2585,7 +2585,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
   function exportDxf() {
     if (!result || !resS) return;
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([buildDxf(result.sheets, resS)], { type: "application/dxf" }));
+    a.href = URL.createObjectURL(new Blob([buildDxf(result.sheets, resS, { bom: true, groups, sources: cfg.sources ?? [] })], { type: "application/dxf" }));
     a.download = "nested.dxf";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);

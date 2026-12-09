@@ -30,4 +30,21 @@ describe("nest DXF export", () => {
     expect(nest.stray).toBe(0);
     expect(nest.sheets.reduce((n, x) => n + x.parts.length, 0)).toBe(8);
   });
+
+  it("adds a BOM table (size, qty, colour, weight, area) and a raw-material sources table, and still re-imports", () => {
+    const withBom = buildDxf(sheets, S, { bom: true, groups: [a, b] });
+    expect(withBom).toContain("BOM - PARTS");
+    expect(withBom).toContain("RAW MATERIAL SOURCES");
+    expect(withBom).toContain("500 x 50");
+    expect(withBom).toContain("Green"); // part #1 = first AutoCAD colour (3)
+    expect(withBom).toContain("Wt tot kg");
+    expect(withBom).toContain("TOTAL");
+    const nest = splitNestLoops(parseDXF(withBom).loops, 1);
+    expect(nest.sheets).toHaveLength(5);
+    expect(nest.stray).toBe(0);
+    expect(parseDXF(withBom).labels.every((l) => l.qty === undefined)).toBe(true);
+  });
+  it("is unchanged without the bom option", () => {
+    expect(buildDxf(sheets, S)).not.toContain("BOM - PARTS");
+  });
 });

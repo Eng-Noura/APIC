@@ -3004,7 +3004,105 @@ const PART_ACI = [3, 4, 2, 6, 30, 40, 50, 90, 140, 170, 200, 210, 10, 20, 70, 11
  * every sheet) and labelled "#<part no> <width>x<height>". Notes are large enough to read when the whole group is in view.
  * Sheet outline = red, notes = white. The file still re-imports: a sheet is an axis rectangle, a part is a contour inside it.
  */
-export function buildDxf(sheets: Sheet[], S: Settings): string {
+/** Steel plate density: kg per (m² · mm) of thickness. */
+const BOM_DENSITY = 7.85;
+const ACI_NAME: Record<number, string> = { 1: "Red", 2: "Yellow", 3: "Green", 4: "Cyan", 5: "Blue", 6: "Magenta", 7: "White" };
+const aciName = (c: number) => ACI_NAME[c] ?? `ACI ${c}`;
+
+export interface DxfBomOptions {
+  /** Sheet sources (stock sizes / leftovers) the nest was run with — listed in the raw-material table with their stock qty. */
+  sources?: SheetSource2D[];
+  /** Parts loaded in the tool, to show the required qty next to the nested qty. */
+  groups?: Group[];
+}
+
+/**
+ * Draws a table of text rows (no lines, so the drawing still re-imports: lines would be read as contours).
+ * Returns the y below the table. Columns are sized from their longest text.
+ */
+function dxfTable(
+  txt: (str: string, x: number, y: number, h: number, color?: number) => void,
+  x0: number, y0: number, t: number, title: string, head: string[], rows: { cells: string[]; color?: number }[],
+): number {
+  const h = t * 0.8;
+  const w = head.map((c, i) => Math.max(c.length, ...rows.map((r) => r.cells[i].length)) * h * 0.75 + h * 2);
+  let y = y0;
+  txt(title, x0, y, t * 1.3, 7);
+  y -= t * 2;
+  let x = x0;
+  head.forEach((c, i) => { txt(c, x, y, h, 7); x += w[i]; });
+  y -= h * 1.9;
+  for (const r of rows) {
+    x = x0;
+    r.cells.forEach((c, i) => { txt(c, x, y, h, i === 0 && r.color ? r.color : 7); x += w[i]; });
+    y -= h * 1.7;
+  }
+  return y - t;
+}
+
+/** BOM tables for the nest: every part (no., size, qty, colour, weight, area) and the raw-material sources used. */
+function dxfBom(
+  sheets: Sheet[], S: Settings, opts: DxfBomOptions, colourOf: Map<string, number>,
+  txt: (str: string, x: number, y: number, h: number, color?: number) => void, t: number, yTop: number,
+): number {
+  const f = (n: number, d = 2) => (Math.round(n * 10 ** d) / 10 ** d).toFixed(d);
+  // ---- parts
+  const parts = new Map<string, { g: Group; n: number }>();
+  for (const sh of sheets) for (const it of sh.items) {
+    const k = snText(it.g);
+    const e = parts.get(k) ?? { g: it.g, n: 0 };
+    e.n += it.g.n || 1;
+    parts.set(k, e);
+  }
+  const required = new Map<string, number>();
+  for (const g of opts.groups ?? []) required.set(snText(g), g.qty);
+  const sorted = [...parts].sort((a, b) => (parseInt(a[0], 10) || 0) - (parseInt(b[0], 10) || 0) || a[0].localeCompare(b[0]));
+  let tA = 0, tW = 0, tN = 0;
+  const partRows = sorted.map(([sn, { g, n }]) => {
+    const areaEach = g.area / 1e6;
+    const kgEach = g.th > 0 ? areaEach * g.th * BOM_DENSITY : 0;
+    tN += n; tA += areaEach * n; tW += kgEach * n;
+    const c = colourOf.get(sn) ?? 7;
+    return {
+      color: c,
+      cells: [
+        `#${sn}`, g.name.slice(0, 28), `${Math.round(g.w)} x ${Math.round(g.h)}`, g.th > 0 ? String(g.th) : "-",
+        g.material || "-", required.has(sn) ? `${n}/${required.get(sn)}` : String(n), aciName(c),
+        f(areaEach, 4), f(areaEach * n, 3), g.th > 0 ? f(kgEach) : "-", g.th > 0 ? f(kgEach * n) : "-",
+      ],
+    };
+  });
+  partRows.push({ color: 7, cells: ["TOTAL", "", "", "", "", String(tN), "", "", f(tA, 3), "", f(tW)] });
+
+  // ---- raw material sources: one row per material + thickness + stock size
+  const src = new Map<string, { mat: string; th: number; W: number; H: number; stockQty: string; used: number; m2: number; kg: number }>();
+  for (const sh of sheets) {
+    const sw = Math.round(sh.stockW ?? S.W), shh = Math.round(sh.stockH ?? S.H);
+    const mat = (sh.material ?? "").trim();
+    const k = `${mat}|${sh.th}|${sw}x${shh}`;
+    const m = (opts.sources ?? []).find((x) => x.id === sh.srcId);
+    const e = src.get(k) ?? { mat, th: sh.th ?? 0, W: sw, H: shh, stockQty: sh.srcId === undefined || !m ? "default" : m.qty === null ? "unlimited" : String(m.qty), used: 0, m2: 0, kg: 0 };
+    const m2 = ((sh.W ?? S.W) * (sh.H ?? S.H)) / 1e6;
+    e.used += 1; e.m2 += m2; e.kg += sh.th > 0 ? m2 * sh.th * BOM_DENSITY : 0;
+    src.set(k, e);
+  }
+  let sU = 0, sA = 0, sK = 0;
+  const srcRows = [...src.values()].sort((a, b) => a.th - b.th || a.mat.localeCompare(b.mat)).map((e) => {
+    sU += e.used; sA += e.m2; sK += e.kg;
+    return { cells: [e.mat || "-", e.th > 0 ? String(e.th) : "-", `${e.W} x ${e.H}`, e.stockQty, String(e.used), f(e.m2, 3), e.th > 0 ? f(e.kg) : "-"] };
+  });
+  srcRows.push({ cells: ["TOTAL", "", "", "", String(sU), f(sA, 3), f(sK)] });
+
+  const rowsH = (n: number) => t * 2 + t * 0.8 * 1.9 + n * t * 0.8 * 1.7 + t;
+  // draw upwards from yTop: sources table is the upper one, parts table below it
+  const hP = rowsH(partRows.length), hS = rowsH(srcRows.length);
+  const top = yTop + hP + hS + t * 2;
+  let y = dxfTable(txt, 0, top, t, "RAW MATERIAL SOURCES (stock sheets used)", ["Material", "Thk mm", "Stock size mm", "Stock qty", "Sheets used", "Area m2", "Weight kg"], srcRows);
+  y = dxfTable(txt, 0, y - t, t, "BOM - PARTS (sizes = bounding box; area / weight per part and total)", ["Part", "Name", "Size mm", "Thk mm", "Material", "Qty", "Colour", "Area ea m2", "Area tot m2", "Wt ea kg", "Wt tot kg"], partRows);
+  return top;
+}
+
+export function buildDxf(sheets: Sheet[], S: Settings, opts: DxfBomOptions & { bom?: boolean } = {}): string {
   let s = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
   const pl = (pts: Pt[], ox: number, oy: number, color: number) => {
     // Round contours are written as true CIRCLE entities, not polylines.
@@ -3089,6 +3187,7 @@ export function buildDxf(sheets: Sheet[], S: Settings): string {
     }
     y -= t * 2.5;
   }
+  if (opts.bom && sheets.some((sh) => sh.items.length)) dxfBom(sheets, S, opts, colourOf, (a, b, c, d, e) => txt(a, b, c, d, e), t, t * 3);
   s += "0\nENDSEC\n0\nEOF\n";
   return s;
 }
