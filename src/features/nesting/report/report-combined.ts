@@ -47,15 +47,16 @@ export async function buildReportCombined(input: CombinedInput): Promise<Blob> {
     ["1D — net scrap length (m)", sum("1D", (x) => x.scrapQty)],
   ]) + 1;
 
-  r = addTitle(ov, r, "Material used — all", 12);
+  r = addTitle(ov, r, "Material used — all", 13);
   r = addTable(
     ov, r,
     [
       { header: "Method", width: 12 }, { header: "Material", width: 22 }, { header: "Thickness / Profile", width: 22 },
       { header: "Stock used" }, { header: "Unit" }, { header: "Utilization %", fmt: "0.0" }, { header: "Scrap %", fmt: "0.0" },
       { header: "Scrap qty", fmt: "#,##0.000" }, { header: "Scrap unit" }, { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
+      { header: "Sizes used (mm)", width: 40 },
     ],
-    rows.map((x) => [x.kind, x.material, x.item, x.count, x.unit, x.utilPct, x.scrapPct, x.scrapQty, x.scrapUnit, x.scrapKg]),
+    rows.map((x) => [x.kind, x.material, x.item, x.count, x.unit, x.utilPct, x.scrapPct, x.scrapQty, x.scrapUnit, x.scrapKg, x.sizes ?? ""]),
     { label: "TOTAL" },
   );
 

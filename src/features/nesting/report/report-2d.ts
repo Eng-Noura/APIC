@@ -230,6 +230,7 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
     scrapKg: x[11] == null ? null : Number(x[11]),
     sourceKg: x[9] == null ? null : Number(x[9]),
     usedKg: x[10] == null ? null : Number(x[10]),
+    sizes: String(x[12] ?? ""),
   }));
 }
 

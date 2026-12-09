@@ -149,6 +149,8 @@ export interface OverviewRow {
   /** Weight of the stock used / of the parts cut from it (kg). null = unknown (e.g. no kg/m for a 1D profile). */
   sourceKg?: number | null;
   usedKg?: number | null;
+  /** Real sizes of the stock used (sheets: "1500 × 383 ×2; 6000 × 1500", bars: "12000 ×5; 6000 ×2") — they differ when stock is cut or leftovers are used. */
+  sizes?: string;
 }
 
 /** Sheet name, optionally prefixed ("2D Summary") when several reports share one workbook. */

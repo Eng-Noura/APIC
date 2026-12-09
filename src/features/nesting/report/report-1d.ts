@@ -17,6 +17,13 @@ export interface Report1DInput {
 
 const m = (mm: number) => round(mm / 1000, 3); // mm -> metres
 
+/** "12000 ×5; 6000 ×2" — the real length of each bar used (a bar can be cut short, or a leftover used, so lengths differ). */
+function lengthsText(list: { L: number; repeat: number }[]): string {
+  const k = new Map<number, number>();
+  for (const x of list) k.set(Math.round(x.L), (k.get(Math.round(x.L)) ?? 0) + x.repeat);
+  return [...k].sort((a, b) => b[1] - a[1]).map(([len, n]) => `${len} ×${n}`).join("; ");
+}
+
 /** Adds the 1D report sheets to `wb` (names prefixed with `prefix`) and returns its overview lines. */
 export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix = ""): OverviewRow[] {
   const { result, S, pieces, sources } = input;
@@ -61,12 +68,12 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
     const rem = sum(list, (x) => x.remnant);
     const net = sum(list, (x) => x.netScrap);
     const cost = list.reduce((s, x) => s + (costById.get(x.b.sourceId) ?? 0) * x.repeat, 0);
-    return [profile, material, bars, m(barLen), m(parts), m(rem), m(net), pct(parts, barLen), pct(net, barLen), cost || null];
+    return [profile, material, bars, m(barLen), m(parts), m(rem), m(net), pct(parts, barLen), pct(net, barLen), cost || null, lengthsText(list)];
   });
   const allBarLen = sum(layouts, (x) => x.L);
   const allParts = sum(layouts, (x) => x.partsLen);
   const allNet = sum(layouts, (x) => x.netScrap);
-  r = addTitle(ws, r, "Material used", 12);
+  r = addTitle(ws, r, "Material used", 11);
   r = addTable(
     ws, r,
     [
@@ -78,6 +85,7 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
       { header: "Net scrap (m)", fmt: "#,##0.000", sum: true },
       { header: "Yield %", fmt: "0.0" }, { header: "Scrap %", fmt: "0.0" },
       { header: "Cost", fmt: "#,##0.00", sum: true },
+      { header: "Bar lengths (mm)", width: 36 },
     ],
     profRows,
     { label: "TOTAL", overrides: { 7: pct(allParts, allBarLen), 8: pct(allNet, allBarLen) } },
@@ -267,6 +275,7 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
     scrapKg: null,
     sourceKg: wpm == null ? null : round(Number(x[3]) * wpm, 2),
     usedKg: wpm == null ? null : round(Number(x[4]) * wpm, 2),
+    sizes: String(x[10] ?? ""),
   };
   });
 }
