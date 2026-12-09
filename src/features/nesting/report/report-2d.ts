@@ -70,6 +70,13 @@ function stockText(result: OptResult, S: Settings): string {
   return other.size ? `${main} (default); also used: ${[...other].map(([k, n]) => `${k} ×${n}`).join(", ")}` : main;
 }
 
+/** "1500 × 383 ×2; 6000 × 1500" — the real size of each sheet used (a partly filled sheet is cut shorter, so sizes differ). */
+function sizesText(list: SheetRow[]): string {
+  const m = new Map<string, number>();
+  for (const x of list) { const k = `${x.W} × ${x.H}`; m.set(k, (m.get(k) ?? 0) + 1); }
+  return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join("; ");
+}
+
 /** Adds the 2D report sheets to `wb` (names prefixed with `prefix`) and returns its overview lines. */
 export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix = ""): OverviewRow[] {
   const { result, S, groups } = input;
@@ -82,7 +89,8 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
   r = addKeyValues(ws, r, [
     ["Project", input.projectName || "—"],
     ["Date", stamp()],
-    ["Stock sheet", stockText(result, S)],
+    ["Default stock sheet", stockText(result, S)],
+    ["Sheet sizes used (mm)", rows.length ? sizesText(rows) : "—"],
     ["Edge margin / part gap", `${S.mg} mm / ${S.gp} mm`],
   ]) + 1;
 
@@ -102,13 +110,14 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
       f.th ? round(list.reduce((s, x) => s + num(x.sheetKg), 0), 2) : null,
       f.th ? round(list.reduce((s, x) => s + num(x.usedKg), 0), 2) : null,
       f.th ? round(list.reduce((s, x) => s + num(x.scrapKg), 0), 2) : null,
+      sizesText(list),
     ];
   });
   const T = rows.reduce(
     (a, x) => ({ sheet: a.sheet + x.sheetM2, used: a.used + x.usedM2, scrap: a.scrap + x.scrapM2 }),
     { sheet: 0, used: 0, scrap: 0 },
   );
-  r = addTitle(ws, r, "Material used", 12);
+  r = addTitle(ws, r, "Material used", 13);
   r = addTable(
     ws, r,
     [
@@ -124,6 +133,7 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
       { header: "Sheet weight (kg)", fmt: "#,##0.00", sum: true },
       { header: "Used weight (kg)", fmt: "#,##0.00", sum: true },
       { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
+      { header: "Sheet sizes (mm)", width: 40 },
     ],
     matRows,
     { label: "TOTAL", overrides: { 7: pct(T.used, T.sheet), 8: pct(T.scrap, T.sheet) } },
