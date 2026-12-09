@@ -2995,55 +2995,100 @@ function fitCircle(pts: Pt[]): { c: Pt; r: number } | null {
   return { c: [cx, cy], r };
 }
 
+/** AutoCAD colours (ACI) for the parts - one per part number, so every part is easy to tell apart. Red is kept for the sheet outline, white for the notes. */
+const PART_ACI = [3, 4, 2, 6, 30, 40, 50, 90, 140, 170, 200, 210, 10, 20, 70, 110, 150, 190, 220, 230, 240, 60, 100, 130, 160, 180];
+
+/**
+ * The nest as a DXF drawing. Sheets are grouped by material + thickness, one block of rows per group (3 sheets
+ * to a row), each group under its own heading. Every part is drawn in its own colour (same part number = same colour on
+ * every sheet) and labelled "#<part no> <width>x<height>". Notes are large enough to read when the whole group is in view.
+ * Sheet outline = red, notes = white. The file still re-imports: a sheet is an axis rectangle, a part is a contour inside it.
+ */
 export function buildDxf(sheets: Sheet[], S: Settings): string {
   let s = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n";
-  const pl = (pts: Pt[], ox: number) => {
+  const pl = (pts: Pt[], ox: number, oy: number, color: number) => {
     // Round contours are written as true CIRCLE entities, not polylines.
     const ci = fitCircle(pts);
     if (ci) {
-      s += `0\nCIRCLE\n8\n0\n10\n${(ci.c[0] + ox).toFixed(3)}\n20\n${ci.c[1].toFixed(3)}\n30\n0.0\n40\n${ci.r.toFixed(3)}\n`;
+      s += `0\nCIRCLE\n8\n0\n62\n${color}\n10\n${(ci.c[0] + ox).toFixed(3)}\n20\n${(ci.c[1] + oy).toFixed(3)}\n30\n0.0\n40\n${ci.r.toFixed(3)}\n`;
       return;
     }
-    s += "0\nPOLYLINE\n8\n0\n66\n1\n70\n1\n";
+    s += `0\nPOLYLINE\n8\n0\n62\n${color}\n66\n1\n70\n1\n`;
     pts.forEach((p) => {
-      s += `0\nVERTEX\n8\n0\n10\n${(p[0] + ox).toFixed(3)}\n20\n${p[1].toFixed(3)}\n`;
+      s += `0\nVERTEX\n8\n0\n10\n${(p[0] + ox).toFixed(3)}\n20\n${(p[1] + oy).toFixed(3)}\n`;
     });
     s += "0\nSEQEND\n8\n0\n";
   };
-  // A note written above each sheet: number, material, thickness, size and what is on it.
-  const txt = (str: string, x: number, y: number, h: number) => {
+  // A note: left-aligned at (x, y), or centred on (x, y) and turned by `rot` degrees.
+  const txt = (str: string, x: number, y: number, h: number, color = 7, rot = 0, centre = false) => {
     const clean = str.replace(/[\r\n]+/g, " ").replace(/[^\x20-\x7E]/g, "?");
-    s += `0\nTEXT\n8\n0\n10\n${x.toFixed(3)}\n20\n${y.toFixed(3)}\n30\n0.0\n40\n${h.toFixed(3)}\n1\n${clean}\n`;
+    s += `0\nTEXT\n8\n0\n62\n${color}\n10\n${x.toFixed(3)}\n20\n${y.toFixed(3)}\n30\n0.0\n40\n${h.toFixed(3)}\n1\n${clean}\n`;
+    if (rot) s += `50\n${rot}\n`;
+    if (centre) s += `72\n1\n73\n2\n11\n${x.toFixed(3)}\n21\n${y.toFixed(3)}\n31\n0.0\n`;
   };
-  let ox = 0;
-  sheets.forEach((sh, si) => {
+
+  // one colour per part number, in part-number order
+  const sns = new Map<string, number>();
+  sheets.forEach((sh) => sh.items.forEach((it) => sns.set(snText(it.g), parseInt(snText(it.g), 10) || 0)));
+  const colourOf = new Map<string, number>(
+    [...sns].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([k], i) => [k, PART_ACI[i % PART_ACI.length]] as [string, number]),
+  );
+
+  const maxW = Math.max(1, ...sheets.map((sh) => sh.W ?? S.W));
+  const t = Math.min(260, Math.max(40, maxW / 28)); // height of the notes (a 6000 mm sheet -> 214)
+  const COLS = 3;
+  const gapX = Math.max(300, t * 2);
+
+  const drawSheet = (sh: Sheet, si: number, ox: number, oy: number) => {
     const W = sh.W ?? S.W;
     const H = sh.H ?? S.H;
-    pl([[0, 0], [W, 0], [W, H], [0, H]], ox);
+    pl([[0, 0], [W, 0], [W, H], [0, H]], ox, oy, 1);
     const th = sh.th ?? 0;
     const mat = (sh.material ?? "").trim();
-    const th_h = Math.min(80, Math.max(15, W / 60));
     const perPart = new Map<string, number>();
     for (const it of sh.items) perPart.set(snText(it.g), (perPart.get(snText(it.g)) ?? 0) + 1);
-    txt(
-      `Sheet ${si + 1} | Material: ${mat || "-"} | thk: ${th > 0 ? `${th} mm` : "-"} | ${Math.round(W)} x ${Math.round(H)} | ${sh.items.length} pcs`,
-      ox,
-      H + th_h * 1.2,
-      th_h,
-    );
-    if (perPart.size)
-      txt(`Parts: ${[...perPart].map(([sn, n]) => `#${sn} x${n}`).join("  ")}`, ox, H + th_h * 0.1, th_h * 0.7);
-    for (const it of sh.items)
+    txt(`Sheet ${si + 1} | Material: ${mat || "-"} | thk: ${th > 0 ? `${th} mm` : "-"} | ${Math.round(W)} x ${Math.round(H)} | ${sh.items.length} pcs`, ox, oy + H + t * 1.3, t);
+    if (perPart.size) txt(`Parts: ${[...perPart].map(([sn, n]) => `#${sn} x${n}`).join("  ")}`, ox, oy + H + t * 0.2, t * 0.7);
+    for (const it of sh.items) {
+      const colour = colourOf.get(snText(it.g)) ?? 7;
       for (const r of [it.g.outer, ...it.g.holes, ...(it.g.extra || [])])
-        pl(
-          r.map((p) => {
-            const q = tp(it.g, it.rot, p);
-            return [q[0] + it.x, q[1] + it.y] as Pt;
-          }),
-          ox,
-        );
-    ox += W + 300;
+        pl(r.map((p) => { const q = tp(it.g, it.rot, p); return [q[0] + it.x, q[1] + it.y] as Pt; }), ox, oy, colour);
+      // "#<part no> <w>x<h>" in the middle of the part, along its long side
+      const pts = it.g.outer.map((p) => { const q = tp(it.g, it.rot, p); return [q[0] + it.x, q[1] + it.y] as Pt; });
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+      const label = `#${snText(it.g)} ${Math.round(bw)}x${Math.round(bh)}`;
+      const ht = Math.min(Math.min(bw, bh) * 0.4, Math.max(bw, bh) / (0.62 * label.length), t * 0.6);
+      if (ht >= 2) txt(label, ox + (Math.min(...xs) + Math.max(...xs)) / 2, oy + (Math.min(...ys) + Math.max(...ys)) / 2, ht, colour, bh > bw * 1.15 ? 90 : 0, true);
+    }
+  };
+
+  // every thickness (and material) is a block of its own, stacked downwards
+  const groups = new Map<string, { th: number; mat: string; list: { sh: Sheet; si: number }[] }>();
+  sheets.forEach((sh, si) => {
+    const th = sh.th ?? 0;
+    const mat = (sh.material ?? "").trim();
+    const k = `${th}|${mat}`;
+    if (!groups.has(k)) groups.set(k, { th, mat, list: [] });
+    groups.get(k)!.list.push({ sh, si });
   });
+  let y = 0;
+  for (const g of [...groups.values()].sort((a, b) => a.th - b.th || a.mat.localeCompare(b.mat))) {
+    const gw = Math.max(...g.list.map((x) => x.sh.W ?? S.W));
+    const pcs = g.list.reduce((n, x) => n + x.sh.items.length, 0);
+    y -= t * 2.2;
+    txt(`${g.th > 0 ? `${g.th} mm` : "No thickness"} | ${g.mat || "No material"} | ${g.list.length} sheet${g.list.length > 1 ? "s" : ""} | ${pcs} pcs`, 0, y, t * 1.6);
+    y -= t * 0.4;
+    for (let i = 0; i < g.list.length; i += COLS) {
+      const row = g.list.slice(i, i + COLS);
+      const rowH = Math.max(...row.map((x) => x.sh.H ?? S.H));
+      const top = y - t * 3.2; // room above the sheets for the two notes
+      const bottom = top - rowH;
+      row.forEach((x, k) => drawSheet(x.sh, x.si, k * (gw + gapX), bottom));
+      y = bottom - t * 0.8;
+    }
+    y -= t * 2.5;
+  }
   s += "0\nENDSEC\n0\nEOF\n";
   return s;
 }
