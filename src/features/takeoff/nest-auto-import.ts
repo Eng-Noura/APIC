@@ -3,7 +3,7 @@
 // and the plate keeps the nest part id (nestPartId) so the two-way quantity sync and duplicate protection work.
 
 import type { TakeoffDrawingRow } from "./types";
-import { nestPartDescription, nestPartFileName, nestPartToDxf, parseNestParts } from "./nest-parts";
+import { isNestPartFromPartList, nestPartDescription, nestPartFileName, nestPartToDxf, parseNestParts, partListLabelSet } from "./nest-parts";
 
 const NESTING_DRAWING = "NESTING";
 
@@ -18,8 +18,10 @@ export async function autoImportNestParts(projectId: string, drawings: TakeoffDr
   const linked = new Set(drawings.flatMap((d) => d.parts).filter((p) => p.nestKind === "2D" && p.nestPartId !== null).map((p) => p.nestPartId));
   const target = drawings.find((d) => d.drawingNumber === NESTING_DRAWING);
   const taken = new Set((target?.parts ?? []).map((p) => `${p.description.trim().toLowerCase()}|${p.thicknessMm ?? 0}`));
+  // parts that were sent TO the nest from the Part List are already in it: taking them back would duplicate every one
+  const fromList = partListLabelSet(drawings);
   const missing = parseNestParts(ws?.data).filter(
-    (r) => !linked.has(r.id) && !taken.has(`${nestPartDescription(r).toLowerCase()}|${r.th || 0}`),
+    (r) => !linked.has(r.id) && !isNestPartFromPartList(r, fromList) && !taken.has(`${nestPartDescription(r).toLowerCase()}|${r.th || 0}`),
   );
   if (!missing.length) return none;
 

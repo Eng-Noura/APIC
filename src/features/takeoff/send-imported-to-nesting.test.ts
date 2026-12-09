@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeSend, sendImportedToNesting } from "./send-imported-to-nesting";
 import { plainRectangleMm, isNestable } from "@/features/nesting/part-routing";
+import { isNestPartFromPartList, partListLabelSet } from "./nest-parts";
 
 const plate = (geometry: Record<string, unknown>, areaFormula: string | null = null) =>
   ({ id: "p1", description: "PL 260 x 260 x 10", partType: "PLATE", geometry, areaFormula });
@@ -37,5 +38,11 @@ describe("send imported parts to nesting", () => {
   });
   it("describes what was sent", () => {
     expect(describeSend({ to2D: 2, to1D: 1, needsDxf: 1 })).toBe("Sent: 2 plate(s) → 2D Nesting, 1 part(s) → 1D Nesting · 1 plate(s) need a DXF");
+  });
+  it("a nest part sent from the Part List is not taken back as a new part", () => {
+    const labels = partListLabelSet([{ drawingNumber: "NESTING", parts: [{ itemNo: 1, description: "PL 260 x 260 x 10" }] }]);
+    expect(isNestPartFromPartList({ name: "NESTING #1 PL 260 x 260 x 10" }, labels)).toBe(true);
+    expect(isNestPartFromPartList({ name: "nesting  #1 pl 260 x 260 x 10 " }, labels)).toBe(true);
+    expect(isNestPartFromPartList({ name: "bracket.dxf" }, labels)).toBe(false);
   });
 });

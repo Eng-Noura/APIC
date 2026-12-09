@@ -7,7 +7,7 @@
 import { prisma } from "@/server/db/client";
 import { effectiveQtyMap } from "@/server/calc/boq-groups";
 import { reconcileNestParts, summarizePlan, type LinkedPartLite, type NestKind, type NestPartLite, type SyncItem, type SyncPlan } from "@/server/calc/nest-sync";
-import { nestPartDescription, nestPartFileName, nestPartToDxf, parseNestParts } from "@/features/takeoff/nest-parts";
+import { isNestPartFromPartList, nestPartDescription, nestPartFileName, nestPartToDxf, parseNestParts, partListLabelSet } from "@/features/takeoff/nest-parts";
 import { isFromPartList, labelSet, parseNestPieces, partListLabel } from "@/features/takeoff/nest-1d-parts";
 import { getWorkspace, pushQuantitiesToNest } from "./nesting-workspace.service";
 import { recomputeFor } from "./part-group.service";
@@ -186,12 +186,13 @@ export async function importMissingNestParts(projectId: string, userId: string):
 
   const drawings = await prisma.takeoffDrawing.findMany({
     where: { projectId },
-    select: { id: true, drawingNumber: true, parts: { select: { description: true, thicknessMm: true, nestKind: true, nestPartId: true } } },
+    select: { id: true, drawingNumber: true, parts: { select: { itemNo: true, description: true, thicknessMm: true, nestKind: true, nestPartId: true } } },
   });
   const linked = new Set(drawings.flatMap((d) => d.parts).filter((p) => p.nestKind === "2D" && p.nestPartId !== null).map((p) => p.nestPartId));
   const target = drawings.find((d) => d.drawingNumber === NESTING_DRAWING);
   const taken = new Set((target?.parts ?? []).map((p) => `${p.description.trim().toLowerCase()}|${p.thicknessMm ?? 0}`));
-  const missing = nestParts.filter((r) => !linked.has(r.id) && !taken.has(`${nestPartDescription(r).toLowerCase()}|${r.th || 0}`));
+  const fromList = partListLabelSet(drawings); // parts sent TO the nest from the Part List are not new parts
+  const missing = nestParts.filter((r) => !linked.has(r.id) && !isNestPartFromPartList(r, fromList) && !taken.has(`${nestPartDescription(r).toLowerCase()}|${r.th || 0}`));
   if (!missing.length) return 0;
 
   // lazy: these import this file back (cycle)

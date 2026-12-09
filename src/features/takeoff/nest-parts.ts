@@ -6,6 +6,7 @@
 // Pure functions only (no React, no fetch), so they are easy to test.
 
 import { loopsToDxf } from "@/server/calc/dxf-out";
+import { partListLabel } from "./nest-1d-parts";
 
 export type NestPt = [number, number];
 
@@ -90,3 +91,17 @@ export const nestPartFileName = (p: Pick<NestPart, "name" | "w" | "h">) =>
 export function nestPartToDxf(p: Pick<NestPart, "outer" | "holes">): string {
   return loopsToDxf(p.outer, p.holes);
 }
+
+
+const labelKey = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The names the 2D tool gives to parts it took from the Part List: "<drawing> #<item> <description>". */
+export function partListLabelSet(drawings: { drawingNumber: string; parts: { itemNo: number; description: string }[] }[]): Set<string> {
+  return new Set(drawings.flatMap((d) => d.parts.map((p) => labelKey(partListLabel(d.drawingNumber, p.itemNo, p.description)))));
+}
+
+/**
+ * True when a nest part came FROM the Part List (it was sent there with "Send to Nesting"), so it must never be taken back
+ * into the Part List as a new part. Same rule the 1D nest already uses (isFromPartList in nest-1d-parts.ts).
+ */
+export const isNestPartFromPartList = (p: Pick<NestPart, "name">, labels: Set<string>) => labels.has(labelKey(p.name));
