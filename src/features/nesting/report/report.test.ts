@@ -148,6 +148,16 @@ describe("project report (seven tabs)", () => {
     expect(empty.worksheets.map((w) => w.name)).toEqual([...REPORT_TABS]);
   });
 
+  it("colours the tabs: dark overview, red scrap & cost, blue for plates, green for bars", async () => {
+    const wb = await load(await buildReportCombined({ projectName: "P", partList, d2, d1 }));
+    const c = (n: string) => wb.getWorksheet(n)!.properties.tabColor?.argb;
+    expect(c("Overview")).toBe("FF333F4F");
+    expect(c("Scrap & cost")).toBe("FFC00000");
+    expect(c("Part list - Plates (2D)")).toBe(c("Data - nested plates"));
+    expect(c("Part list - Sections & pipes")).toBe(c("Data - nested bars"));
+    expect(c("Part list - Plates (2D)")).not.toBe(c("Part list - Sections & pipes"));
+  });
+
   it("Part List tabs: plates and cones / sections, flat bars and pipes / accessories, in assembly order", async () => {
     const wb = await load(await buildReportCombined({ projectName: "P", partList, d2, d1 }));
     const pl = wb.getWorksheet("Part list - Plates (2D)")!;

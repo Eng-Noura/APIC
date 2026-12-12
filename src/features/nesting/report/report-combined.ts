@@ -26,6 +26,17 @@ export const REPORT_TABS = [
   "Data - nested bars",
 ] as const;
 
+/** Tab colours, as in the approved Scrap & Cost design: dark = overview, red = scrap & cost, blue = plates (2D), green = bars (1D). */
+export const TAB_COLORS: Record<(typeof REPORT_TABS)[number], string> = {
+  "Part list - Plates (2D)": "FF2E75B6",
+  "Part list - Sections & pipes": "FF548235",
+  "Accessories": "FF7F7F7F",
+  "Overview": "FF333F4F",
+  "Scrap & cost": "FFC00000",
+  "Data - nested plates": "FF2E75B6",
+  "Data - nested bars": "FF548235",
+};
+
 /**
  * THE report of the project, one workbook, seven tabs:
  * Part List (plates · sections & pipes · accessories) → Overview (what to buy, accessories, primary scrap and what is really lost) → Scrap & cost → data of the nested plates → data of the nested bars.
@@ -55,5 +66,9 @@ export async function buildReportCombined(input: CombinedInput): Promise<Blob> {
   addRawMaterialSheet(wb, "Scrap & cost", raw, { projectName: name, title: "Scrap & cost" }, "cost");
   addNestedPlatesSheet(wb, "Data - nested plates", input.d2 ? { ...input.d2, projectName: name ?? input.d2.projectName } : null);
   addNestedBarsSheet(wb, "Data - nested bars", raw, name);
+  for (const ws of wb.worksheets) {
+    const color = TAB_COLORS[ws.name as keyof typeof TAB_COLORS];
+    if (color) ws.properties.tabColor = { argb: color };
+  }
   return workbookToBlob(wb);
 }
