@@ -119,6 +119,12 @@ export const round = (v: number, d = 3) => {
 export const pct = (part: number, whole: number) => (whole > 0 ? round((100 * part) / whole, 1) : 0);
 
 export async function workbookToBlob(wb: ExcelJS.Workbook): Promise<Blob> {
+  // quiet look: no grid lines, prints landscape on one page wide; Excel recalculates the formulas when opened
+  for (const ws of wb.worksheets) {
+    ws.views = ws.views.length ? ws.views.map((v) => ({ ...v, showGridLines: false })) : [{ showGridLines: false }];
+    if (!ws.pageSetup.fitToPage) ws.pageSetup = { ...ws.pageSetup, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  }
+  wb.calcProperties = { ...wb.calcProperties, fullCalcOnLoad: true };
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }

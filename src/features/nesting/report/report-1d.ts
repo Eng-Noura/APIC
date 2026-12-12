@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import { barStats, type Piece1D, type Result1D, type Settings1D, type Source1D } from "../nest-boost-1d/engine";
-import { profileWeightPerMeter } from "./profile-weight";
-import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell, type OverviewRow } from "./excel-common";
+import { profileAreaPerMeter, profileWeightPerMeter } from "./profile-weight";
+import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell } from "./excel-common";
+import { addRawMaterialSheet, countText, split, type RawRow } from "./raw-material";
 
 export interface Report1DInput {
   projectName?: string;
@@ -11,137 +12,130 @@ export interface Report1DInput {
   sources: Source1D[];
   /** Optional kg/m per profile name, for profiles the built-in table doesn't know (e.g. { "HEA200": 42.3 }). */
   weightPerMeter?: Record<string, number>;
+  /** profile -> surface area in m² per metre (from the Part List); flat bars are worked out from their size. */
+  areaPerMeter?: Record<string, number>;
   /** PNG of one layout's bar (canvas). Optional — omitted in tests / no-DOM. */
   renderBar?: (layoutIndex: number) => { dataUrl: string; width: number; height: number } | null;
 }
 
 const m = (mm: number) => round(mm / 1000, 3); // mm -> metres
 
-/** "12000 ×5; 6000 ×2" — the real length of each bar used (a bar can be cut short, or a leftover used, so lengths differ). */
-function lengthsText(list: { L: number; repeat: number }[]): string {
-  const k = new Map<number, number>();
-  for (const x of list) k.set(Math.round(x.L), (k.get(Math.round(x.L)) ?? 0) + x.repeat);
-  return [...k].sort((a, b) => b[1] - a[1]).map(([len, n]) => `${len} ×${n}`).join("; ");
-}
-
-/** Adds the 1D report sheets to `wb` (names prefixed with `prefix`) and returns its overview lines. */
-export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix = ""): OverviewRow[] {
-  const { result, S, pieces, sources } = input;
-  const nm = (n: string) => sheetName(prefix, n);
-
-  // Per layout numbers (bars[0] is representative; all bars in a layout are identical).
-  const layouts = result.layouts.map((l, i) => {
+/** Per layout numbers (bars[0] is representative; all bars in a layout are identical). */
+function layoutStats(result: Result1D, S: Settings1D) {
+  return result.layouts.map((l, i) => {
     const b = l.bars[0];
     const L = b.length ?? b.sourceLength;
     const st = barStats(b, S);
     const partsLen = b.cuts.reduce((s, c) => s + c.piece.length, 0);
     const waste = Math.max(0, L - partsLen);
     const remnant = st.isRemnant ? st.rest : 0;
-    return {
-      no: i + 1, b, L, repeat: l.repeat, st, partsLen, waste, remnant, netScrap: Math.max(0, waste - remnant),
-    };
+    return { no: i + 1, b, L, repeat: l.repeat, st, partsLen, waste, remnant, netScrap: Math.max(0, waste - remnant) };
   });
+}
 
-  // ---------------------------------------------------------------- Summary
-  const ws = wb.addWorksheet(nm("Summary"));
-  let r = addTitle(ws, 1, "Nesting Report — 1D (bars, pipes & profiles)", 16);
-  r = addKeyValues(ws, r, [
-    ["Project", input.projectName || "—"],
-    ["Date", stamp()],
-    ["Saw kerf", `${S.kerf} mm`],
-    ["Trims (left / right / grip)", `${S.leftTrim} / ${S.rightTrim} / ${S.gripping} mm`],
-    ["Remnant kept from", `${S.remnantMinLength} mm`],
-  ]) + 1;
-
-  const byProf = new Map<string, typeof layouts>();
-  for (const x of layouts) {
-    const k = `${x.b.profile || "—"}|${x.b.material || "—"}`;
-    byProf.set(k, [...(byProf.get(k) ?? []), x]);
+/** What to buy: one row per profile + material + stock bar length, with how it is used and which leftovers can be kept. */
+export function rawRows1D(result: Result1D, S: Settings1D, weightPerMeter?: Record<string, number>, sources: Source1D[] = [], areaPerMeter?: Record<string, number>): RawRow[] {
+  const by = new Map<string, { profile: string; material: string; len: number; qty: number; parts: number; reuse: number; pieces: string[]; cost: number; rem: Map<number, number> }>();
+  const costById = new Map(sources.map((q) => [q.id, q.cost]));
+  for (const x of layoutStats(result, S)) {
+    const src = x.b.sourceLength;
+    const k = `${x.b.profile}|${x.b.material}|${src}`;
+    const e: NonNullable<ReturnType<typeof by.get>> = by.get(k) ?? { profile: x.b.profile || "—", material: x.b.material || "", len: Math.round(src), qty: 0, parts: 0, reuse: 0, pieces: [], cost: 0, rem: new Map() };
+    e.cost += (costById.get(x.b.sourceId) ?? 0) * x.repeat;
+    // a bar cut shorter than its stock length: the cut-off end is a leftover too
+    const trimmed = src - x.L >= S.remnantMinLength ? src - x.L : 0;
+    const keep = [trimmed, x.remnant].filter((n) => n > 0);
+    e.qty += x.repeat;
+    e.parts += x.partsLen * x.repeat;
+    for (const n of keep) {
+      e.reuse += n * x.repeat;
+      for (let i = 0; i < x.repeat; i++) e.pieces.push(`L=${Math.round(n)}`);
+      e.rem.set(Math.round(n), (e.rem.get(Math.round(n)) ?? 0) + x.repeat);
+    }
+    by.set(k, e);
   }
-  const sum = (list: typeof layouts, f: (x: (typeof layouts)[number]) => number) => list.reduce((s, x) => s + f(x) * x.repeat, 0);
-  const costById = new Map(sources.map((s) => [s.id, s.cost]));
-  const profRows: Cell[][] = [...byProf.entries()].map(([k, list]) => {
-    const [profile, material] = k.split("|");
-    const bars = list.reduce((s, x) => s + x.repeat, 0);
-    const barLen = sum(list, (x) => x.L);
-    const parts = sum(list, (x) => x.partsLen);
-    const rem = sum(list, (x) => x.remnant);
-    const net = sum(list, (x) => x.netScrap);
-    const cost = list.reduce((s, x) => s + (costById.get(x.b.sourceId) ?? 0) * x.repeat, 0);
-    return [profile, material, bars, m(barLen), m(parts), m(rem), m(net), pct(parts, barLen), pct(net, barLen), cost || null, lengthsText(list)];
-  });
-  const allBarLen = sum(layouts, (x) => x.L);
-  const allParts = sum(layouts, (x) => x.partsLen);
-  const allNet = sum(layouts, (x) => x.netScrap);
-  r = addTitle(ws, r, "Material used", 11);
+  return [...by.values()]
+    .sort((a, b) => a.profile.localeCompare(b.profile) || a.material.localeCompare(b.material) || b.len - a.len)
+    .map((e) => {
+      const wpm = profileWeightPerMeter(e.profile, weightPerMeter);
+      const total = e.qty * e.len;
+      const apm = profileAreaPerMeter(e.profile, areaPerMeter);
+      return {
+        kind: "1D" as const,
+        source: `${e.profile}  L=${e.len}${e.material ? ` · ${e.material}` : ""}`,
+        qty: e.qty,
+        buyArea: apm == null ? null : round((total / 1000) * apm, 3),
+        usedArea: apm == null ? null : round((e.parts / 1000) * apm, 3),
+        profile: e.profile, material: e.material, barLen: e.len,
+        remnants: [...e.rem].map(([len, count]) => ({ len, count })).sort((a, b) => b.len - a.len),
+        buyKg: wpm == null ? null : round((total / 1000) * wpm, 2),
+        usedKg: wpm == null ? null : round((e.parts / 1000) * wpm, 2),
+        ...split(e.parts, e.reuse, total),
+        remain: e.pieces.length ? `${countText(e.pieces)} mm` : "",
+        // the bar price typed in the tool (per bar) -> LE per kg of the bar
+        costPerKg: wpm && e.cost > 0 ? e.cost / e.qty / ((e.len / 1000) * wpm) : null,
+      };
+    });
+}
+
+/**
+ * "Data of nested bars": (1) what is bought and used per profile and bar length — weight, area, scrap and what is left over per bar;
+ * (2) every leftover length that comes out of those bars, with how many bars give it.
+ */
+export function addNestedBarsSheet(wb: ExcelJS.Workbook, name: string, rows: RawRow[], projectName?: string): ExcelJS.Worksheet {
+  const ws = wb.addWorksheet(name);
+  ws.getCell(1, 1).value = "Data of nested bars";
+  ws.getCell(1, 1).font = { bold: true, size: 16 };
+  let r = addKeyValues(ws, 2, [["Project", projectName || "—"], ["Date", stamp()]]) + 1;
+  const bars = rows.filter((x) => x.kind === "1D");
+  if (!bars.length) {
+    ws.getCell(r, 1).value = "No 1D nest has been run yet.";
+    return ws;
+  }
+  const W = (n: number | null) => (n == null ? "—" : n);
+  ws.getCell(r, 1).value = "1 · Bars bought and used";
+  ws.getCell(r++, 1).font = { bold: true, size: 12 };
   r = addTable(
     ws, r,
     [
-      { header: "Profile", width: 24 }, { header: "Material", width: 18 },
-      { header: "Bars used", sum: true },
-      { header: "Total bar length (m)", fmt: "#,##0.000", sum: true },
-      { header: "Parts length (m)", fmt: "#,##0.000", sum: true },
-      { header: "Reusable remnants (m)", fmt: "#,##0.000", sum: true },
-      { header: "Net scrap (m)", fmt: "#,##0.000", sum: true },
-      { header: "Yield %", fmt: "0.0" }, { header: "Scrap %", fmt: "0.0" },
-      { header: "Cost", fmt: "#,##0.00", sum: true },
-      { header: "Bar lengths (mm)", width: 36 },
+      { header: "Profile", width: 18 }, { header: "Material", width: 14 }, { header: "Bar length (mm)", fmt: "#,##0" }, { header: "Count", sum: true },
+      { header: "Weight used (kg)", fmt: "#,##0.0" }, { header: "Weight bought (kg)", fmt: "#,##0.0" },
+      { header: "Area used (m²)", fmt: "#,##0.00" }, { header: "Area bought (m²)", fmt: "#,##0.00" },
+      { header: "Scrap %", fmt: "0.0" }, { header: "Remain per bar (mm)", width: 38 },
     ],
-    profRows,
-    { label: "TOTAL", overrides: { 7: pct(allParts, allBarLen), 8: pct(allNet, allBarLen) } },
-  );
-
-  // Stock actually used: how many bars of which length.
-  const stock = new Map<string, { profile: string; material: string; len: number; count: number }>();
-  for (const x of layouts) {
-    const k = `${x.b.profile}|${x.b.material}|${x.L}`;
-    const cur = stock.get(k) ?? { profile: x.b.profile || "—", material: x.b.material || "—", len: x.L, count: 0 };
-    cur.count += x.repeat;
-    stock.set(k, cur);
-  }
-  r = addTitle(ws, r, "Stock bars to use", 12);
-  r = addTable(
-    ws, r,
-    [
-      { header: "Profile", width: 24 }, { header: "Material", width: 18 },
-      { header: "Bar length (mm)", fmt: "#,##0" }, { header: "Bars", sum: true },
-      { header: "Total length (m)", fmt: "#,##0.000", sum: true },
-    ],
-    [...stock.values()].map((s) => [s.profile, s.material, Math.round(s.len), s.count, m(s.len * s.count)]),
+    bars.map((x) => [x.profile ?? x.source, x.material || "—", x.barLen ?? 0, x.qty, W(x.usedKg), W(x.buyKg), W(x.usedArea), W(x.buyArea), x.scrapPct, x.remnants?.length ? x.remnants.map((m) => `${m.len} ×${m.count}`).join(" · ") : "—"]),
     { label: "TOTAL" },
   );
-
-  // Remnants per stock source (every source row, even an unused one): what is left of it, to reuse later.
-  const bySource = sources.map((src) => {
-    const mine = layouts.filter((x) => x.b.sourceId === src.id);
-    const used = mine.reduce((n, x) => n + x.repeat, 0);
-    const rem = mine.filter((x) => x.remnant > 0);
-    const remCount = rem.reduce((n, x) => n + x.repeat, 0);
-    const remLen = rem.reduce((n, x) => n + x.remnant * x.repeat, 0);
-    return { src, used, remCount, remLen, longest: rem.length ? Math.max(...rem.map((x) => x.remnant)) : 0, shortest: rem.length ? Math.min(...rem.map((x) => x.remnant)) : 0 };
-  });
-  r = addTitle(ws, r + 1, "Reusable remnants by stock source", 12);
+  r += 2;
+  ws.getCell(r, 1).value = "2 · Leftover lengths that can be used later (one row per length)";
+  ws.getCell(r++, 1).font = { bold: true, size: 12 };
+  const rem: Cell[][] = [];
+  for (const x of bars) for (const m of x.remnants ?? []) rem.push([x.profile ?? x.source, x.material || "—", x.barLen ?? 0, m.count, m.len, round((m.count * m.len) / 1000, 3)]);
   r = addTable(
     ws, r,
     [
-      { header: "Profile", width: 24 }, { header: "Material", width: 18 },
-      { header: "Source bar (mm)", fmt: "#,##0" }, { header: "Stock qty" }, { header: "Bars used", sum: true },
-      { header: "Bars left in stock" },
-      { header: "Remnant pieces", sum: true }, { header: "Remnant total (m)", fmt: "#,##0.000", sum: true },
-      { header: "Longest remnant (mm)", fmt: "#,##0" }, { header: "Shortest remnant (mm)", fmt: "#,##0" },
+      { header: "Profile" }, { header: "Material" }, { header: "Source bar (mm)", fmt: "#,##0" }, { header: "Count (bars)", sum: true },
+      { header: "Remain per bar (mm)", fmt: "#,##0" }, { header: "Total length (m)", fmt: "#,##0.000", sum: true },
     ],
-    bySource.map(({ src, used, remCount, remLen, longest, shortest }) => [
-      src.profile || "—", src.material || "—", Math.round(src.length),
-      src.qty === null ? "∞" : src.qty, used, src.qty === null ? "∞" : Math.max(0, src.qty - used),
-      remCount, m(remLen), longest ? Math.round(longest) : null, shortest ? Math.round(shortest) : null,
-    ]),
-    { label: "TOTAL" },
+    rem.length ? rem : [["—", "", 0, 0, 0, 0]],
+    rem.length ? { label: "TOTAL" } : undefined,
   );
+  r += 1;
+  ws.getCell(r, 1).value = "Scrap % is what is thrown away; Remain is what is kept for other jobs (shorter than the minimum is counted as scrap). Count = how many bars leave that remain.";
+  ws.getCell(r, 1).font = { italic: true, color: { argb: "FF64748B" } };
+  return ws;
+}
 
-  if (result.skip.length || result.problems.length) {
-    r = addTitle(ws, r, "Not nested / warnings", 12);
-    for (const t of [...result.skip, ...result.problems]) ws.getCell(r++, 1).value = t;
-  }
+/** Warnings for the notes under the Raw material tables. */
+export function notes1D(result: Result1D): string[] {
+  return [...result.skip, ...result.problems];
+}
+
+/** Adds the 1D detail sheets (Layouts, Remnants, Cut list, Parts, images) to `wb`, names prefixed with `prefix`. The Raw material sheet is added by the caller. */
+export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix = ""): void {
+  const { result, S, pieces, sources } = input;
+  const nm = (n: string) => sheetName(prefix, n);
+  const layouts = layoutStats(result, S);
 
   // ---------------------------------------------------------------- Layouts
   const wsL = wb.addWorksheet(nm("Layouts"), { views: [{ state: "frozen", ySplit: 1 }] });
@@ -150,14 +144,11 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
     [
       { header: "Layout #" }, { header: "Profile", width: 22 }, { header: "Material", width: 16 },
       { header: "Bar length (mm)", fmt: "#,##0" }, { header: "Bars (repeat)", sum: true }, { header: "Parts / bar" },
-      { header: "Parts length / bar (mm)", fmt: "#,##0" }, { header: "Waste / bar (mm)", fmt: "#,##0" },
-      { header: "Reusable remnant / bar (mm)", fmt: "#,##0" }, { header: "Net scrap / bar (mm)", fmt: "#,##0" },
-      { header: "Utilization %", fmt: "0.0" }, { header: "Scrap %", fmt: "0.0" },
+      { header: "Utilization %", fmt: "0.0" }, { header: "Reusable remnant / bar (mm)", fmt: "#,##0" }, { header: "Net scrap / bar (mm)", fmt: "#,##0" },
     ],
     layouts.map((x) => [
       x.no, x.b.profile || "—", x.b.material || "—", Math.round(x.L), x.repeat, x.st.pieces,
-      Math.round(x.partsLen), Math.round(x.waste), Math.round(x.remnant), Math.round(x.netScrap),
-      pct(x.partsLen, x.L), pct(x.netScrap, x.L),
+      pct(x.partsLen, x.L), Math.round(x.remnant), Math.round(x.netScrap),
     ]),
     { label: "TOTAL" },
   );
@@ -260,29 +251,12 @@ export function add1DSheets(wb: ExcelJS.Workbook, input: Report1DInput, prefix =
     }
   }
 
-  return profRows.map((x) => {
-    const wpm = profileWeightPerMeter(String(x[0]), input.weightPerMeter);
-    return {
-    kind: "1D" as const,
-    material: String(x[1]),
-    item: String(x[0]),
-    count: Number(x[2]),
-    unit: "bars" as const,
-    utilPct: Number(x[7]),
-    scrapPct: Number(x[8]),
-    scrapQty: Number(x[6]),
-    scrapUnit: "m" as const,
-    scrapKg: null,
-    sourceKg: wpm == null ? null : round(Number(x[3]) * wpm, 2),
-    usedKg: wpm == null ? null : round(Number(x[4]) * wpm, 2),
-    sizes: String(x[10] ?? ""),
-  };
-  });
 }
 
 export async function buildReport1D(input: Report1DInput): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
   wb.created = new Date();
+  addRawMaterialSheet(wb, "Raw material", rawRows1D(input.result, input.S, input.weightPerMeter, input.sources, input.areaPerMeter), { projectName: input.projectName, title: "Raw material needed — 1D bars, pipes & profiles", notes: notes1D(input.result) });
   add1DSheets(wb, input);
   return workbookToBlob(wb);
 }

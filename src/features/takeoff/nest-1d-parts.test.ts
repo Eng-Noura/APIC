@@ -72,14 +72,14 @@ describe("buildPartFromPiece", () => {
   });
 
   it("an unknown profile is NOT given a made-up weight", () => {
-    const r = buildPartFromPiece(piece({ profile: "HEB200" }));
-    expect(r).toEqual({ ok: false, reason: "weight per metre of profile HEB200 is not known" });
+    const r = buildPartFromPiece(piece({ profile: "ZZ200" }));
+    expect(r).toEqual({ ok: false, reason: "weight per metre of profile ZZ200 is not known" });
   });
 
   it("…but takes the weight the person types", () => {
-    const r = buildPartFromPiece(piece({ profile: "HEB200" }), { weightPerMeter: 61.3 });
+    const r = buildPartFromPiece(piece({ profile: "ZZ200" }), { weightPerMeter: 61.3 });
     if (!r.ok) throw new Error();
-    expect(r.draft.geometry).toMatchObject({ profile: "HEB200", weightPerMeter: 61.3 });
+    expect(r.draft.geometry).toMatchObject({ profile: "ZZ200", weightPerMeter: 61.3 });
   });
 
   it("a typed weight wins over the table", () => {
@@ -169,7 +169,8 @@ describe("isFromPartList", () => {
 describe("knownWeightPerMeter", () => {
   it("gives the table weight for a hot-rolled profile, null otherwise", () => {
     expect(knownWeightPerMeter(piece())).toBe(22.4);
-    expect(knownWeightPerMeter(piece({ profile: "HEB200" }))).toBeNull();
+    expect(knownWeightPerMeter(piece({ profile: "ZZ200" }))).toBeNull();
+    expect(knownWeightPerMeter(piece({ profile: "HEB200" }))).toBe(61.3); // known from the section library now
     expect(knownWeightPerMeter(piece({ partType: "PIPE" }))).toBeNull();
   });
 });

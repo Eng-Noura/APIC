@@ -8,8 +8,8 @@ import { UNASSIGNED, type PartFilters } from "./part-filters";
  * The same model feeds the Excel file (two sheets) and the CSV file (flat, one row per part).
  */
 
-interface AssemblyLite { id: string; code: string; name: string; qty: number; parentId: string | null }
-interface Lists {
+export interface AssemblyLite { id: string; code: string; name: string; qty: number; parentId: string | null }
+export interface Lists {
   assemblies: AssemblyLite[];
   scopes: { id: string; description: string }[];
   workOrders: { id: string; code: string; name: string }[];
@@ -140,6 +140,17 @@ function assemblyOrder(asms: AssemblyLite[]): { a: AssemblyLite; path: string }[
   };
   walk(null, "");
   return out;
+}
+
+/** Label ("A › A1 — Name") and tree position of every assembly, for reports that list parts in assembly order. */
+export function assemblyLabels(lists: Lists | null): { label: Map<string, string>; order: Map<string, number> } {
+  const label = new Map<string, string>();
+  const order = new Map<string, number>();
+  assemblyOrder(lists?.assemblies ?? []).forEach(({ a, path }, i) => {
+    label.set(a.id, `${path}${a.name ? ` — ${a.name}` : ""}`);
+    order.set(a.id, i);
+  });
+  return { label, order };
 }
 
 /** `drawings` = what is on screen (already filtered), so the file always matches the list. */

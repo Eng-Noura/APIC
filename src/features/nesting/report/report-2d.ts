@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
-import { isExact, snText, type Group, type OptResult, type Settings } from "../nest-boost/engine";
-import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell, type OverviewRow } from "./excel-common";
+import { snText, type Group, type OptResult, type Settings } from "../nest-boost/engine";
+import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell } from "./excel-common";
+import { addRawMaterialSheet, countText, MIN_REMAIN_MM, split, type RawRow } from "./raw-material";
 
 /** Steel plate weight factor: kg per (m² · mm) — same constant as Part List. */
 const DENSITY = 7.85;
@@ -56,94 +57,104 @@ export function collectSheetRows(result: OptResult, S: Settings): SheetRow[] {
   });
 }
 
-const num = (v: number | null) => v ?? 0;
-
-/** "6000 × 1500 mm", plus the other sheet sizes (leftovers, a size per thickness) when the nest used any. */
-function stockText(result: OptResult, S: Settings): string {
-  const other = new Map<string, number>();
+/** What to buy: one row per stock sheet size + thickness, with how it is used and which leftover strips can be kept. */
+export function rawRows2D(result: OptResult, S: Settings): RawRow[] {
+  const by = new Map<string, { th: number; SW: number; SH: number; material: string; qty: number; used: number; reuse: number; strips: string[] }>();
   for (const sh of result.sheets) {
-    if (!sh.stockW) continue;
-    const k = `${Math.round(sh.stockW)} × ${Math.round(sh.stockH ?? 0)} mm`;
-    other.set(k, (other.get(k) ?? 0) + 1);
+    const SW = Math.round(sh.stockW ?? S.W), SH = Math.round(sh.stockH ?? S.H);
+    const Wc = Math.round(sh.W ?? SW), Hc = Math.round(sh.H ?? SH);
+    const k = `${sh.material || ""}|${sh.th}|${SW}x${SH}`;
+    const e = by.get(k) ?? { th: sh.th, SW, SH, material: sh.material || "", qty: 0, used: 0, reuse: 0, strips: [] };
+    e.qty += 1;
+    e.used += sh.items.reduce((t, it) => t + it.g.area, 0) / 1e6;
+    // the part of the stock sheet that is not needed comes off as full-size strips (right strip, then the top strip of what is left)
+    if (SW - Wc >= MIN_REMAIN_MM) { e.strips.push(`${SW - Wc}×${SH}`); e.reuse += ((SW - Wc) * SH) / 1e6; }
+    if (SH - Hc >= MIN_REMAIN_MM) { e.strips.push(`${Wc}×${SH - Hc}`); e.reuse += (Wc * (SH - Hc)) / 1e6; }
+    by.set(k, e);
   }
-  const main = `${S.W} × ${S.H} mm`;
-  return other.size ? `${main} (default); also used: ${[...other].map(([k, n]) => `${k} ×${n}`).join(", ")}` : main;
+  return [...by.values()]
+    .sort((a, b) => a.th - b.th || a.material.localeCompare(b.material) || b.SW * b.SH - a.SW * a.SH)
+    .map((e) => {
+      const stock = e.qty * ((e.SW * e.SH) / 1e6);
+      const w = (m2: number) => (e.th > 0 ? round(m2 * e.th * DENSITY, 2) : null);
+      return {
+        kind: "2D" as const,
+        source: `sheet ${e.SW}x${e.SH}${e.th ? `x${e.th}` : ""}${e.material ? ` · ${e.material}` : ""}`,
+        qty: e.qty, buyArea: round(stock), usedArea: round(e.used), buyKg: w(stock), usedKg: w(e.used),
+        ...split(e.used, e.reuse, stock),
+        remain: e.strips.length ? `${countText(e.strips)} mm` : "",
+      };
+    });
 }
 
-/** "1500 × 383 ×2; 6000 × 1500" — the real size of each sheet used (a partly filled sheet is cut shorter, so sizes differ). */
-function sizesText(list: SheetRow[]): string {
-  const m = new Map<string, number>();
-  for (const x of list) { const k = `${x.W} × ${x.H}`; m.set(k, (m.get(k) ?? 0) + 1); }
-  return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join("; ");
+/** "Data of nested plates": by material + thickness, then every sheet — used / scrap area and weight. */
+export function addNestedPlatesSheet(wb: ExcelJS.Workbook, name: string, input: Report2DInput | null | undefined): ExcelJS.Worksheet {
+  const ws = wb.addWorksheet(name);
+  ws.getCell(1, 1).value = "Data of nested plates";
+  ws.getCell(1, 1).font = { bold: true, size: 16 };
+  let r = addKeyValues(ws, 2, [["Project", input?.projectName || "—"], ["Date", stamp()]]) + 1;
+  if (!input || !input.result.sheets.length) {
+    ws.getCell(r, 1).value = "No 2D nest has been run yet.";
+    return ws;
+  }
+  const rows = collectSheetRows(input.result, input.S);
+  const by = new Map<string, { material: string; th: number; n: number; parts: number; sheetM2: number; usedM2: number; scrapM2: number; usedKg: number; scrapKg: number }>();
+  for (const x of rows) {
+    const k = `${x.material}|${x.th}`;
+    const e = by.get(k) ?? { material: x.material, th: x.th, n: 0, parts: 0, sheetM2: 0, usedM2: 0, scrapM2: 0, usedKg: 0, scrapKg: 0 };
+    e.n += 1; e.parts += x.parts; e.sheetM2 += x.sheetM2; e.usedM2 += x.usedM2; e.scrapM2 += x.scrapM2; e.usedKg += x.usedKg ?? 0; e.scrapKg += x.scrapKg ?? 0;
+    by.set(k, e);
+  }
+  const groups = [...by.values()].sort((a, b) => a.th - b.th || a.material.localeCompare(b.material));
+  const T = groups.reduce((a, e) => ({ sheet: a.sheet + e.sheetM2, used: a.used + e.usedM2 }), { sheet: 0, used: 0 });
+  ws.getCell(r, 1).value = "1 · By material and thickness";
+  ws.getCell(r++, 1).font = { bold: true, size: 12 };
+  r = addTable(
+    ws, r,
+    [
+      { header: "Material", width: 20 }, { header: "Thickness (mm)", fmt: "0.##" }, { header: "Sheets used", sum: true }, { header: "Parts nested", sum: true },
+      { header: "Used area (m²)", fmt: "#,##0.000", sum: true }, { header: "Scrap area (m²)", fmt: "#,##0.000", sum: true },
+      { header: "Utilization %", fmt: "0.0" }, { header: "Used weight (kg)", fmt: "#,##0.00", sum: true }, { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
+    ],
+    groups.map((e) => [e.material || "—", e.th || null, e.n, e.parts, round(e.usedM2), round(e.scrapM2), pct(e.usedM2, e.sheetM2), round(e.usedKg, 2), round(e.scrapKg, 2)]),
+    { label: "TOTAL", overrides: { 6: pct(T.used, T.sheet) } },
+  );
+  r += 2;
+  ws.getCell(r, 1).value = "2 · Each sheet";
+  ws.getCell(r++, 1).font = { bold: true, size: 12 };
+  r = addTable(
+    ws, r,
+    [
+      { header: "Sheet #" }, { header: "Material" }, { header: "Thickness (mm)", fmt: "0.##" }, { header: "Size (mm)", width: 16 }, { header: "Parts", sum: true },
+      { header: "Used area (m²)", fmt: "#,##0.000", sum: true }, { header: "Scrap area (m²)", fmt: "#,##0.000", sum: true },
+      { header: "Utilization %", fmt: "0.0" }, { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
+    ],
+    rows.map((x) => [x.no, x.material, x.th || null, `${x.W} × ${x.H}`, x.parts, x.usedM2, x.scrapM2, pct(x.usedM2, x.sheetM2), x.scrapKg]),
+    { label: "TOTAL", overrides: { 7: pct(T.used, T.sheet) } },
+  );
+  r += 1;
+  ws.getCell(r, 1).value = "Sizes are the sheet as cut for this nest; the raw material that has to be bought (full stock sheets and what is left of them) is in “Raw material needed”.";
+  ws.getCell(r, 1).font = { italic: true, color: { argb: "FF64748B" } };
+  return ws;
 }
 
-/** Adds the 2D report sheets to `wb` (names prefixed with `prefix`) and returns its overview lines. */
-export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix = ""): OverviewRow[] {
+/** Parts that could not be placed + import warnings, for the notes under the Raw material tables. */
+export function notes2D(result: OptResult): string[] {
+  return [
+    ...result.un.map((g) => `#${snText(g)} ${g.name} (${g.material || "—"}, ${g.th || "?"} mm) — ${result.manual ? "not placed on any sheet" : "could not be placed"}`),
+    ...result.skip,
+  ];
+}
+
+/** Adds the 2D detail sheets (Sheets, Parts, Layouts) to `wb`, names prefixed with `prefix`. The Raw material sheet is added by the caller. */
+export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix = ""): void {
   const { result, S, groups } = input;
   const nm = (n: string) => sheetName(prefix, n);
   const rows = collectSheetRows(result, S);
-
-  // ---------------------------------------------------------------- Summary
-  const ws = wb.addWorksheet(nm("Summary"));
-  let r = addTitle(ws, 1, "Nesting Report — 2D (plates)", 16);
-  r = addKeyValues(ws, r, [
-    ["Project", input.projectName || "—"],
-    ["Date", stamp()],
-    ["Default stock sheet", stockText(result, S)],
-    ["Sheet sizes used (mm)", rows.length ? sizesText(rows) : "—"],
-    ["Edge margin / part gap", `${S.mg} mm / ${S.gp} mm`],
-  ]) + 1;
-
-  const byMat = new Map<string, SheetRow[]>();
-  for (const x of rows) {
-    const k = `${x.material}|${x.th}`;
-    byMat.set(k, [...(byMat.get(k) ?? []), x]);
-  }
-  const matRows: Cell[][] = [...byMat.values()].map((list) => {
-    const f = list[0];
-    const sheetM2 = list.reduce((s, x) => s + x.sheetM2, 0);
-    const usedM2 = list.reduce((s, x) => s + x.usedM2, 0);
-    const scrapM2 = list.reduce((s, x) => s + x.scrapM2, 0);
-    return [
-      f.material, f.th || null, list.length, list.reduce((s, x) => s + x.parts, 0),
-      round(sheetM2), round(usedM2), round(scrapM2), pct(usedM2, sheetM2), pct(scrapM2, sheetM2),
-      f.th ? round(list.reduce((s, x) => s + num(x.sheetKg), 0), 2) : null,
-      f.th ? round(list.reduce((s, x) => s + num(x.usedKg), 0), 2) : null,
-      f.th ? round(list.reduce((s, x) => s + num(x.scrapKg), 0), 2) : null,
-      sizesText(list),
-    ];
-  });
   const T = rows.reduce(
     (a, x) => ({ sheet: a.sheet + x.sheetM2, used: a.used + x.usedM2, scrap: a.scrap + x.scrapM2 }),
     { sheet: 0, used: 0, scrap: 0 },
   );
-  r = addTitle(ws, r, "Material used", 13);
-  r = addTable(
-    ws, r,
-    [
-      { header: "Material", width: 22 },
-      { header: "Thickness (mm)", fmt: "0.##" },
-      { header: "Sheets used", sum: true },
-      { header: "Parts nested", sum: true },
-      { header: "Sheet area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Used area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Scrap area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Utilization %", fmt: "0.0" },
-      { header: "Scrap %", fmt: "0.0" },
-      { header: "Sheet weight (kg)", fmt: "#,##0.00", sum: true },
-      { header: "Used weight (kg)", fmt: "#,##0.00", sum: true },
-      { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
-      { header: "Sheet sizes (mm)", width: 40 },
-    ],
-    matRows,
-    { label: "TOTAL", overrides: { 7: pct(T.used, T.sheet), 8: pct(T.scrap, T.sheet) } },
-  );
-
-  if (result.skip.length || result.un.length) {
-    r = addTitle(ws, r, "Not nested / warnings", 12);
-    for (const g of result.un) ws.getCell(r++, 1).value = `#${snText(g)} ${g.name} (${g.material || "—"}, ${g.th || "?"} mm) — ${result.manual ? "not placed on any sheet" : "could not be placed"}`;
-    for (const m of result.skip) ws.getCell(r++, 1).value = m;
-  }
 
   // ----------------------------------------------------------------- Sheets
   const wsS = wb.addWorksheet(nm("Sheets"), { views: [{ state: "frozen", ySplit: 1 }] });
@@ -151,20 +162,12 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
     wsS, 1,
     [
       { header: "Sheet #" }, { header: "Material", width: 22 }, { header: "Thickness (mm)", fmt: "0.##" },
-      { header: "Width (mm)" }, { header: "Height (mm)" }, { header: "Parts", sum: true },
-      { header: "Sheet area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Used area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Scrap area (m²)", fmt: "#,##0.000", sum: true },
-      { header: "Utilization %", fmt: "0.0" }, { header: "Scrap %", fmt: "0.0" },
-      { header: "Sheet weight (kg)", fmt: "#,##0.00", sum: true },
-      { header: "Used weight (kg)", fmt: "#,##0.00", sum: true },
-      { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
+      { header: "Size (mm)", width: 16 }, { header: "Parts", sum: true },
+      { header: "Used area (m²)", fmt: "#,##0.000", sum: true }, { header: "Scrap area (m²)", fmt: "#,##0.000", sum: true },
+      { header: "Utilization %", fmt: "0.0" }, { header: "Scrap weight (kg)", fmt: "#,##0.00", sum: true },
     ],
-    rows.map((x) => [
-      x.no, x.material, x.th || null, x.W, x.H, x.parts, x.sheetM2, x.usedM2, x.scrapM2,
-      pct(x.usedM2, x.sheetM2), pct(x.scrapM2, x.sheetM2), x.sheetKg, x.usedKg, x.scrapKg,
-    ]),
-    { label: "TOTAL", overrides: { 9: pct(T.used, T.sheet), 10: pct(T.scrap, T.sheet) } },
+    rows.map((x) => [x.no, x.material, x.th || null, `${x.W} × ${x.H}`, x.parts, x.usedM2, x.scrapM2, pct(x.usedM2, x.sheetM2), x.scrapKg]),
+    { label: "TOTAL", overrides: { 7: pct(T.used, T.sheet) } },
   );
 
   // ------------------------------------------------------------------ Parts
@@ -183,20 +186,17 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
     .filter((g) => g.seg?.role !== "parent" && (g.qty > 0 || placed.has(g.id)))
     .map((g) => {
       const p = placed.get(g.id) ?? 0;
-      const areaEach = g.area / 1e6;
       return [
-        snText(g), g.name, g.material || "—", g.th || null, isExact(g) ? "Exact" : "Approximate", g.qty, p, Math.max(0, g.qty - p),
-        round(areaEach, 4), round(areaEach * p), kg(areaEach * p, g.th),
-        [...(onSheets.get(g.id) ?? [])].sort((a, b) => a - b).join(", "),
+        snText(g), g.name, g.material || "—", g.th || null, g.qty, p, Math.max(0, g.qty - p),
+        kg((g.area / 1e6) * p, g.th), [...(onSheets.get(g.id) ?? [])].sort((a, b) => a - b).join(", "),
       ];
     });
   addTable(
     wsP, 1,
     [
       { header: "Part #" }, { header: "Name", width: 40 }, { header: "Material", width: 20 },
-      { header: "Thickness (mm)", fmt: "0.##" }, { header: "Exact?", width: 13 }, { header: "Required", sum: true }, { header: "Nested", sum: true },
-      { header: "Not nested", sum: true }, { header: "Area each (m²)", fmt: "#,##0.0000" },
-      { header: "Nested area (m²)", fmt: "#,##0.000", sum: true }, { header: "Nested weight (kg)", fmt: "#,##0.00", sum: true },
+      { header: "Thickness (mm)", fmt: "0.##" }, { header: "Required", sum: true }, { header: "Nested", sum: true },
+      { header: "Not nested", sum: true }, { header: "Nested weight (kg)", fmt: "#,##0.00", sum: true },
       { header: "On sheets", width: 18 },
     ],
     partRows,
@@ -217,26 +217,12 @@ export function add2DSheets(wb: ExcelJS.Workbook, input: Report2DInput, prefix =
     }
   }
 
-  return matRows.map((x) => ({
-    kind: "2D" as const,
-    material: String(x[0]),
-    item: x[1] ? `${x[1]} mm` : "—",
-    count: Number(x[2]),
-    unit: "sheets" as const,
-    utilPct: Number(x[7]),
-    scrapPct: Number(x[8]),
-    scrapQty: Number(x[6]),
-    scrapUnit: "m²" as const,
-    scrapKg: x[11] == null ? null : Number(x[11]),
-    sourceKg: x[9] == null ? null : Number(x[9]),
-    usedKg: x[10] == null ? null : Number(x[10]),
-    sizes: String(x[12] ?? ""),
-  }));
 }
 
 export async function buildReport2D(input: Report2DInput): Promise<Blob> {
   const wb = new ExcelJS.Workbook();
   wb.created = new Date();
+  addRawMaterialSheet(wb, "Raw material", rawRows2D(input.result, input.S), { projectName: input.projectName, title: "Raw material needed — 2D plates", notes: notes2D(input.result) });
   add2DSheets(wb, input);
   return workbookToBlob(wb);
 }
