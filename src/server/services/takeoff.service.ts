@@ -2,6 +2,7 @@ import { prisma } from "@/server/db/client";
 import { computeTakeoffPart, buildDefaultAreaFormula } from "@/server/calc/takeoff";
 import type { TakeoffDrawingInput, TakeoffPartInputData } from "@/server/validators/takeoff";
 import { withDxfInfo } from "@/server/calc/part-dxf";
+import { MAIN_DRAWING, MAIN_DRAWING_TITLE } from "@/server/calc/main-drawing";
 import { logActivity } from "./activity-log.service";
 import { trackPartChange } from "./part-undo.service";
 import { describeChanges } from "@/server/calc/part-changes";
@@ -34,7 +35,15 @@ async function projectOfDrawing(drawingId: string) {
   return drawing.projectId;
 }
 
+/** The project's own container for the parts added by hand — made the first time it is needed (new projects get it at creation). */
+export async function ensureMainDrawing(projectId: string) {
+  const found = await prisma.takeoffDrawing.findFirst({ where: { projectId, drawingNumber: MAIN_DRAWING }, select: { id: true } });
+  if (found) return found.id;
+  return (await prisma.takeoffDrawing.create({ data: { projectId, drawingNumber: MAIN_DRAWING, title: MAIN_DRAWING_TITLE, sortOrder: -1 }, select: { id: true } })).id;
+}
+
 export async function listDrawingsForProject(projectId: string) {
+  await ensureMainDrawing(projectId);
   // The outline itself (dxfGeometry) is big and no screen of the list needs it: the nest reads the file through
   // /api/takeoff/parts/[id]/dxf. The rest of the DXF columns come out as one `dxf` object (see calc/part-dxf.ts).
   const drawings = await prisma.takeoffDrawing.findMany({

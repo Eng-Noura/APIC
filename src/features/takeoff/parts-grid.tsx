@@ -22,6 +22,7 @@ import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
 import { ExcelImportDialog } from "./excel-import-dialog";
 import { GroupSelectedDialog, type GroupKind } from "./group-selected-dialog";
+import { MAIN_DRAWING } from "@/server/calc/main-drawing";
 import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE, BLANK_CSV_TEMPLATE } from "./parts-csv";
 import { SCOPE_KINDS, type ImportPlan, type ImportScope, type PartKind } from "./import-scope";
 import { PartTable } from "./part-table";
@@ -38,54 +39,6 @@ import type { PartType, TakeoffDrawingRow, TakeoffPartRow } from "./types";
 
 const TAB_ICON: Record<TabId, React.ComponentType<{ className?: string }>> = { "2D": Layers, "1D": Ruler, ACC: Bolt };
 const NEW_PART_TYPE: Record<TabId, PartType> = { "2D": "PLATE", "1D": "HOT_ROLLED", ACC: "ACCESSORY" };
-
-type DrawingPick = { id: string; drawingNumber: string; title: string };
-
-/** A button that adds / imports into a drawing: straight away when the project has one drawing, otherwise it asks which. */
-function DrawingMenu({
-  label, icon, drawings, onPick, variant = "outline", items,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  drawings: DrawingPick[];
-  onPick?: (drawingId: string) => void;
-  variant?: "outline" | "default";
-  /** menu with several kinds of action (Import DXF / Import CSV), each asking for the drawing when there are several */
-  items?: { label: string; icon: React.ReactNode; onPick: (drawingId: string) => void }[];
-}) {
-  if (!items && drawings.length === 1 && onPick) {
-    return <Button variant={variant} onClick={() => onPick(drawings[0].id)}>{icon} {label}</Button>;
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant={variant} disabled={drawings.length === 0}>{icon} {label} <ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-[70vh] min-w-[16rem] overflow-y-auto">
-        {items
-          ? items.map((it, i) => (
-              <React.Fragment key={it.label}>
-                {i > 0 && <DropdownMenuSeparator />}
-                {drawings.length === 1 ? (
-                  <DropdownMenuItem onSelect={() => it.onPick(drawings[0].id)}>{it.icon} {it.label}</DropdownMenuItem>
-                ) : (
-                  <>
-                    <DropdownMenuLabel>{it.label} into…</DropdownMenuLabel>
-                    {drawings.map((d) => <DropdownMenuItem key={d.id} onSelect={() => it.onPick(d.id)}>{it.icon} {d.drawingNumber} — {d.title}</DropdownMenuItem>)}
-                  </>
-                )}
-              </React.Fragment>
-            ))
-          : (
-            <>
-              <DropdownMenuLabel>Add to drawing</DropdownMenuLabel>
-              {drawings.map((d) => <DropdownMenuItem key={d.id} onSelect={() => onPick?.(d.id)}>{d.drawingNumber} — {d.title}</DropdownMenuItem>)}
-            </>
-          )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 export function PartsGrid({
   projectId, drawings, filteredDrawings, filters, onFiltersChange, canCreate, canDelete, onChanged, groupings = null, onGroupingsChanged, header,
@@ -191,7 +144,8 @@ export function PartsGrid({
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const uploadTargetId = React.useRef<string | null>(null);
 
-  const drawingList: DrawingPick[] = drawings.map((d) => ({ id: d.id, drawingNumber: d.drawingNumber, title: d.title }));
+  /** where a part added by hand goes: the project's own container (see calc/main-drawing.ts) */
+  const mainId = drawings.find((d) => d.drawingNumber === MAIN_DRAWING)?.id ?? null;
   const drawingById = React.useMemo(() => new Map(drawings.map((d) => [d.id, d])), [drawings]);
   const importMode = useImportMode();
   /** The drawing each kind of part goes to (made when the import starts, if the project has none yet). */
@@ -233,7 +187,7 @@ export function PartsGrid({
     const slots = new Map<PartKind, { id: string; next: number }>();
     for (const k of kinds) {
       const want = DRAWING_OF[k];
-      let d = drawings.find((x) => x.drawingNumber.trim().toLowerCase() === want.no.toLowerCase());
+      const d = drawings.find((x) => x.drawingNumber.trim().toLowerCase() === want.no.toLowerCase());
       let id = d?.id;
       if (!id) {
         const res = await fetch("/api/takeoff/drawings", {
@@ -462,7 +416,7 @@ export function PartsGrid({
             filters={filters[tab]}
             onFilters={(f) => onFiltersChange(tab, f)}
             groupings={groupings}
-            drawings={drawingList}
+            drawings={[]}
             columns={COLUMNS[tab]}
             visibleIds={visibleIds}
             onToggleColumn={(id, on) => setColumnsByTab((m) => {
@@ -495,7 +449,7 @@ export function PartsGrid({
                     <DropdownMenuItem onSelect={downloadCsvTemplate}><Download className="h-3.5 w-3.5" /> Download Part List template (CSV)</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <DrawingMenu label="Add Part" variant="default" icon={<Plus className="h-4 w-4" />} drawings={drawingList} onPick={openAdd} />
+                <Button onClick={() => mainId && openAdd(mainId)} disabled={!mainId}><Plus className="h-4 w-4" /> Add Part</Button>
               </>
             ) : undefined}
           />

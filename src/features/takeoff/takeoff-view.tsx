@@ -1,13 +1,10 @@
 "use client";
 import * as React from "react";
-import { Plus, Trash2, History, Undo2, Redo2, Ruler, FolderKanban, FileSpreadsheet, FileText, ListTree, Target } from "lucide-react";
+import { Trash2, History, Undo2, Redo2, FolderKanban, FileSpreadsheet, FileText, ListTree, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { DrawingForm } from "./drawing-form";
 import { PartsGrid } from "./parts-grid";
 import { BoqPanel } from "./boq-panel";
-import { DrawingsPanel } from "./drawings-panel";
 import { TrashDialog } from "./trash-dialog";
 import { ActivityDialog } from "./activity-dialog";
 import { useUndoRedo } from "./use-undo-redo";
@@ -18,7 +15,6 @@ import { sideAreas } from "./side-areas";
 import { buildExportModel, buildWorkbook, describeTabFilters, toCsv } from "./parts-export";
 import { TABS, TAB_IDS, tabOf, type TabId } from "./part-table-model";
 import { assemblyScope, dropStaleFilters, emptyFilters, filtersActive as hasActiveFilters, matchesFilters, type PartFilters } from "./part-filters";
-import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE } from "./parts-csv";
 import { useTakeoffProject } from "./project-context";
 import type { TakeoffDrawingRow } from "./types";
 import { toast } from "sonner";
@@ -42,11 +38,8 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   // each of the three tables has its own search and filters
   const [rawFilters, setRawFilters] = React.useState<Record<TabId, PartFilters>>({ "2D": emptyFilters, "1D": emptyFilters, ACC: emptyFilters });
 
-  const [drawingFormOpen, setDrawingFormOpen] = React.useState(false);
-  const [deletingDrawing, setDeletingDrawing] = React.useState<TakeoffDrawingRow | null>(null);
   const [trashOpen, setTrashOpen] = React.useState(false);
   const [activityOpen, setActivityOpen] = React.useState(false);
-  const [deleteLoading, setDeleteLoading] = React.useState(false);
 
   // The project's assemblies / scopes / work orders: feeds the three group columns, the "Group as…" window and the panel.
   // Reloaded together with the drawings, so the part counts always match what is on screen.
@@ -119,32 +112,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   }, [projectId, refresh, readVersions]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
-
-  const [addingAcc, setAddingAcc] = React.useState(false);
-  // Creates the ACCESSORIES section (bolts, nuts, washers...), the same kind of section as NESTING / NESTING-1D.
-  async function addAccessoriesSection() {
-    if (!projectId) return;
-    setAddingAcc(true);
-    const res = await fetch("/api/takeoff/drawings", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, drawingNumber: ACCESSORIES_DRAWING, title: ACCESSORIES_DRAWING_TITLE, weightFromDwg: null }),
-    }).catch(() => null);
-    setAddingAcc(false);
-    if (!res?.ok) { toast.error("Could not create the Accessories section"); return; }
-    toast.success("Accessories section added: use Import CSV or Add Item inside it");
-    loadDrawings(projectId);
-  }
-
-  async function handleDeleteDrawing() {
-    if (!deletingDrawing) return;
-    setDeleteLoading(true);
-    const res = await fetch(`/api/takeoff/drawings/${deletingDrawing.id}`, { method: "DELETE" });
-    setDeleteLoading(false);
-    if (!res.ok) { toast.error("Failed to delete drawing"); return; }
-    toast.success("Drawing deleted");
-    setDeletingDrawing(null);
-    loadDrawings(projectId);
-  }
 
   // a filter on an assembly / scope / work order / drawing that was deleted meanwhile counts as "All"
   const filters = React.useMemo(
@@ -226,19 +193,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
       <Button variant="outline" onClick={() => setTrashOpen(true)} disabled={!projectId} title="Deleted parts are kept for 30 days — restore one from here">
         <Trash2 className="h-4 w-4" /> Trash
       </Button>
-      {!drawings.some((d) => d.drawingNumber === ACCESSORIES_DRAWING) && (
-        <Button
-          variant="outline"
-          onClick={addAccessoriesSection}
-          disabled={!projectId || addingAcc}
-          title="Create the ACCESSORIES section for bolts, nuts, washers and other bought-out items (like NESTING and NESTING-1D)"
-        >
-          <Plus className="h-4 w-4" /> Add Accessories section
-        </Button>
-      )}
-      <Button variant="outline" onClick={() => setDrawingFormOpen(true)} disabled={!projectId}>
-        <Plus className="h-4 w-4" /> Add Drawing
-      </Button>
     </div>
   ) : null;
 
@@ -256,16 +210,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
         <EmptyState icon={<FolderKanban className="h-5 w-5" />} title="No project selected" description="Choose a project above to see its material take-off data." />
       ) : loading ? (
         <div className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">Loading…</div>
-      ) : drawings.length === 0 ? (
-        <>
-          {actions}
-          <EmptyState
-            icon={<Ruler className="h-5 w-5" />}
-            title="No drawings yet"
-            description={`Add the first fabrication drawing for ${selectedProject?.number ?? "this project"} to start entering parts.`}
-            action={canCreate ? <Button onClick={() => setDrawingFormOpen(true)}><Plus className="h-4 w-4" /> Add Drawing</Button> : undefined}
-          />
-        </>
       ) : (
         <>
           {/* what the three tables hold together (follows each table's filters; no filter = every part) */}
@@ -307,8 +251,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
             }
           />
 
-          <DrawingsPanel drawings={drawings} canDelete={canDelete} onDelete={setDeletingDrawing} />
-
           <div className="grid gap-4 md:grid-cols-2">
             <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
               <div className="flex items-center gap-3">
@@ -346,29 +288,8 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
         </div>
       )}
 
-      {projectId && (
-        <DrawingForm
-          open={drawingFormOpen}
-          onOpenChange={setDrawingFormOpen}
-          projectId={projectId}
-          onSaved={() => loadDrawings(projectId)}
-        />
-      )}
-
       {projectId && <ActivityDialog open={activityOpen} onOpenChange={setActivityOpen} projectId={projectId} />}
       {projectId && <TrashDialog open={trashOpen} onOpenChange={setTrashOpen} projectId={projectId} onRestored={() => loadDrawings(projectId)} />}
-
-      <ConfirmDialog
-        open={!!deletingDrawing}
-        onOpenChange={(v) => !v && setDeletingDrawing(null)}
-        title={`Delete drawing "${deletingDrawing?.drawingNumber ?? ""}"?`}
-        items={deletingDrawing?.parts.map((p) => p.description)}
-        requireText={deletingDrawing?.drawingNumber}
-        description={`This will remove "${deletingDrawing?.drawingNumber}" and all its parts, also from the 2D / 1D nests they are in. Unlike a single part, a deleted drawing is NOT kept in the Trash — this cannot be undone.`}
-        confirmLabel="Delete"
-        loading={deleteLoading}
-        onConfirm={handleDeleteDrawing}
-      />
     </div>
   );
 }

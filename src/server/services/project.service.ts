@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import type { ProjectInput } from "@/server/validators/project";
+import { MAIN_DRAWING, MAIN_DRAWING_TITLE } from "@/server/calc/main-drawing";
 import { logActivity } from "./activity-log.service";
 
 export async function listProjects() {
@@ -40,6 +41,7 @@ export async function createProject(data: ProjectInput, userId: string) {
       createdById: userId,
     },
   });
+  await prisma.takeoffDrawing.create({ data: { projectId: project.id, drawingNumber: MAIN_DRAWING, title: MAIN_DRAWING_TITLE, sortOrder: -1 } });
   await logActivity({ userId, action: "CREATE", entity: "PROJECT", entityId: project.id, detail: project.number });
   return project;
 }
