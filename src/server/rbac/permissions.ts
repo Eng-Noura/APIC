@@ -27,7 +27,7 @@ export const PERMISSIONS = {
   "takeoff.view": ["ADMIN", "MANAGER", "ENGINEER", "VIEWER"],
   "takeoff.create": ["ADMIN", "MANAGER", "ENGINEER"],
   "takeoff.edit": ["ADMIN", "MANAGER", "ENGINEER"],
-  "takeoff.delete": ["ADMIN", "MANAGER"],
+  "takeoff.delete": ["ADMIN", "MANAGER", "ENGINEER"],
 
   // DXF Nesting — mirrors the takeoff permission tiers so anyone who can
   // work with Calculations can also work with the Nesting workflow built
@@ -35,7 +35,7 @@ export const PERMISSIONS = {
   "nesting.view": ["ADMIN", "MANAGER", "ENGINEER", "VIEWER"],
   "nesting.create": ["ADMIN", "MANAGER", "ENGINEER"],
   "nesting.edit": ["ADMIN", "MANAGER", "ENGINEER"],
-  "nesting.delete": ["ADMIN", "MANAGER"],
+  "nesting.delete": ["ADMIN", "MANAGER", "ENGINEER"],
 
   // Scrap & Material pricing — everyone can view; exporting stays with ADMIN.
   "scrapPricing.view": ["ADMIN", "MANAGER", "ENGINEER", "VIEWER"],

@@ -30,6 +30,10 @@ export const TAKEOFF_CSV_TEMPLATE =
   "Pipe support,pipe,,1200,2,,S235,internal,1,114.3,6,,\r\n" +
   "Hex-Head Bolt DIN 933 - M16 x 50,accessory,,,120,,8.8,,,,,pcs,0.11582\r\n";
 
+/** The template people download: every column the import understands, no example rows. */
+export const BLANK_CSV_TEMPLATE =
+  "description,type,profile,length_mm,qty,kg_per_m,material,side,paint_sides,od_mm,thickness_mm,unit,unit_weight_kg\r\n";
+
 /** Accessory file: no length column needed (bought-out items are counted, not cut). */
 export const ACCESSORY_CSV_TEMPLATE =
   "description,type,qty,unit,unit_weight_kg,material\r\n" +

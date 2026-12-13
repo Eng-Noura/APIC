@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ImportScopeSelect, inScope, kindOfPartType, type ImportScope, type PrepareImport } from "./import-scope";
+import { inScope, kindOfPartType, type ImportScope, type PrepareImport } from "./import-scope";
 import { useSteelSections } from "./use-steel-sections";
 import { useTakeoffProject } from "./project-context";
 import { describeSend, sendImportedToNesting, type ImportedPart } from "./send-imported-to-nesting";
@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { computeTakeoffPart } from "@/server/calc/takeoff";
 import {
-  parseTakeoffCsv, csvRowProblem, csvRowToPayload, TAKEOFF_CSV_TEMPLATE, ACCESSORY_CSV_TEMPLATE,
+  parseTakeoffCsv, csvRowProblem, csvRowToPayload, BLANK_CSV_TEMPLATE,
   type CsvPartRow, type CsvPartType,
 } from "./parts-csv";
 
@@ -53,7 +53,8 @@ export function CsvImportDialog({
   /** Called when Import is pressed: asks "replace or add?" when needed and says which drawing each kind of part goes to. null = cancelled. */
   prepareImport: PrepareImport;
 }) {
-  const [scope, setScope] = React.useState<ImportScope>("1d+acc");
+  // a CSV holds sections, pipes and accessories together: the Type column of each row says which is which, so everything in the file is taken
+  const scope: ImportScope = "1d+acc";
   const { queueForNesting } = useTakeoffProject();
   const sections = useSteelSections();
   const [rows, setRows] = React.useState<Row[]>([]);
@@ -79,7 +80,7 @@ export function CsvImportDialog({
 
   async function addFile(file: File) {
     if (!/\.(csv|txt)$/i.test(file.name)) { toast.error("Please choose a .csv file"); return; }
-    const parsed = parseTakeoffCsv(await file.text(), { defaultAccessory: scope === "acc" });
+    const parsed = parseTakeoffCsv(await file.text());
     // a hot-rolled row without kg/m takes it from the section library (by its profile name)
     const filled = parsed.rows.map((r) => {
       if (r.partType !== "HOT_ROLLED" || r.weightPerMeter.trim() !== "") return r;
@@ -105,10 +106,10 @@ export function CsvImportDialog({
     }));
   }
 
-  function downloadTemplate(accessories = false) {
-    const url = URL.createObjectURL(new Blob([accessories ? ACCESSORY_CSV_TEMPLATE : TAKEOFF_CSV_TEMPLATE], { type: "text/csv" }));
+  function downloadTemplate() {
+    const url = URL.createObjectURL(new Blob([BLANK_CSV_TEMPLATE], { type: "text/csv" }));
     const a = document.createElement("a");
-    a.href = url; a.download = accessories ? "accessories-template.csv" : "parts-template.csv"; a.click();
+    a.href = url; a.download = "part-list-template.csv"; a.click();
     URL.revokeObjectURL(url);
   }
 
@@ -160,8 +161,6 @@ export function CsvImportDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <ImportScopeSelect value={scope} onChange={setScope} allowAll={false} disabled={busy} />
-
         <div
           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
@@ -174,14 +173,9 @@ export function CsvImportDialog({
         </div>
         <input ref={inputRef} type="file" accept=".csv,.txt,text/csv" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) void addFile(f); e.target.value = ""; }} />
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          <button type="button" onClick={() => downloadTemplate(false)} className="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
-            <Download className="h-3.5 w-3.5" /> Download CSV template
-          </button>
-          <button type="button" onClick={() => downloadTemplate(true)} className="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
-            <Download className="h-3.5 w-3.5" /> Accessories template
-          </button>
-        </div>
+        <button type="button" onClick={downloadTemplate} className="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
+          <Download className="h-3.5 w-3.5" /> Download template (empty, just the columns)
+        </button>
 
         {errors.length > 0 && (
           <div className="space-y-0.5 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">

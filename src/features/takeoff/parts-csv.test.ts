@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTakeoffCsv, csvRowProblem, csvRowToPayload, TAKEOFF_CSV_TEMPLATE, ACCESSORY_CSV_TEMPLATE } from "./parts-csv";
+import { parseTakeoffCsv, csvRowProblem, csvRowToPayload, TAKEOFF_CSV_TEMPLATE, ACCESSORY_CSV_TEMPLATE, BLANK_CSV_TEMPLATE } from "./parts-csv";
 
 describe("parseTakeoffCsv", () => {
   it("parses the template (hot rolled + pipe)", () => {
@@ -61,5 +61,16 @@ describe("accessories", () => {
     const r = parseTakeoffCsv("desc,type,qty\nA,hr,5\n");
     expect(r.rows).toEqual([]);
     expect(r.errors[0]).toMatch(/length/);
+  });
+
+  it("the downloadable template is empty: the columns of the full template and not one example row", () => {
+    expect(BLANK_CSV_TEMPLATE.trim().split(/\r?\n/)).toHaveLength(1);
+    expect(BLANK_CSV_TEMPLATE.split("\r\n")[0]).toBe(TAKEOFF_CSV_TEMPLATE.split("\r\n")[0]);
+    const r = parseTakeoffCsv(BLANK_CSV_TEMPLATE);
+    expect(r.rows).toHaveLength(0);
+    // and a row typed under those headers is understood: accessories and sections in the same file
+    const filled = parseTakeoffCsv(BLANK_CSV_TEMPLATE + "Bolt M16,accessory,,,10,,8.8,,,,,pcs,0.12\r\nColumn,hot rolled,IPE120,2450,4,10.4,S235,external,2,,,,\r\n");
+    expect(filled.errors).toEqual([]);
+    expect(filled.rows.map((x) => x.partType)).toEqual(["ACCESSORY", "HOT_ROLLED"]);
   });
 });
