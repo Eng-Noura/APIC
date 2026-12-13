@@ -5,6 +5,7 @@ import { parseExcelParts, shapeToPart, cylPartArcMm, previewWeightKg, setsForAss
 import { readExcelSheets } from "./parts-excel-reader";
 import { evalFormula } from "@/server/calc/formula";
 import { takeoffPartSchema } from "@/server/validators/takeoff";
+import { buildSectionLibrary, findSection } from "@/server/calc/steel-sections";
 
 const TEMPLATE = path.resolve(__dirname, "../../../public/templates/SteelFlow_Part_List_Template.xlsx");
 const near = (a: number, b: number, tol = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(tol);
@@ -113,6 +114,36 @@ describe("parseExcelParts", () => {
   it("refuses a formula that Excel never calculated", () => {
     const res = parseExcelParts(sheet([["", null, "1", "Plate", "Rectangle", null, 1, null, null, null, null, 10, "#NOVALUE", 200]]));
     expect(res.rows[0].problem).toMatch(/no stored value/);
+  });
+  describe("kg / m and paint area of a Hot Rolled profile (formulas in the template that read its Sections sheet)", () => {
+    const lib = buildSectionLibrary([]);
+    const lookup = (name: string) => findSection(lib, name);
+    const head1d = ["Assembly", "Sets", "POS", "Part No. / Description", "Type\n(pick)", "Material", "Qty / set", "Side", "Paint sides", "Scope", "Work Order", "Profile\nHot Rolled", "Length (mm)\nboth", "kg / m\nHot Rolled", "Paint area (m\u00b2/m)\nHot Rolled"];
+    const sheet1d = (rows: (string | number | null)[][]): ExcelSheetData[] => [{ name: "1D Parts", rows: [["title"], [], [], head1d, ...rows] }];
+    const row = (profile: string, kg: string | number | null, paint: string | number | null) => ["A1", 1, "1", "Column", "Hot Rolled", "S235", 2, null, null, null, null, profile, 3000, kg, paint];
+
+    it("uses the stored kg / m and paint area when the formulas were calculated", () => {
+      const res = parseExcelParts(sheet1d([row("HEB 160", 42.6, 0.9182)]), lookup);
+      expect(res.rows[0].problem).toBeNull();
+      expect(res.rows[0].body?.geometry).toMatchObject({ profile: "HEB 160", weightPerMeter: 42.6, paintAreaPerMeter: 0.9182 });
+    });
+    it("a formula Excel stored as empty is read as empty and the section library of the app fills it in", () => {
+      const res = parseExcelParts(sheet1d([row("HEB 160", "#NOVALUE", "#NOVALUE")]), lookup);
+      expect(res.rows[0].problem).toBeNull();
+      expect(res.rows[0].body?.geometry).toMatchObject({ weightPerMeter: 42.6, paintAreaPerMeter: 0.9182 });
+    });
+    it("a profile that is nowhere gets the kg / m message, not 'no stored value'", () => {
+      const res = parseExcelParts(sheet1d([row("My own profile", "#NOVALUE", "#NOVALUE")]), lookup);
+      expect(res.rows[0].problem).toMatch(/kg \/ m/);
+      expect(res.rows[0].problem).not.toMatch(/no stored value/);
+      // the person types its kg / m: it is used, the paint area stays empty
+      const typed = parseExcelParts(sheet1d([row("My own profile", 7.5, "#NOVALUE")]), lookup);
+      expect(typed.rows[0].problem).toBeNull();
+      expect(typed.rows[0].body?.geometry).toMatchObject({ weightPerMeter: 7.5, paintAreaPerMeter: null });
+    });
+    it("a real Excel error in the kg / m column is still reported", () => {
+      expect(parseExcelParts(sheet1d([row("HEB 160", "#N/A", null)]), lookup).rows[0].problem).toMatch(/Excel shows #N\/A/);
+    });
   });
   it("warns when it finds none of the sheets", () => {
     expect(parseExcelParts([{ name: "Sheet1", rows: [] }]).warnings[0]).toMatch(/No "2D Parts"/);

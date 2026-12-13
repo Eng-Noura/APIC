@@ -34,8 +34,11 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; data: Re
 }
 
 export function ExcelImportDialog({
-  open, onOpenChange, projectId, groupings, onImported, prepareImport,
+  open, onOpenChange, projectId, groupings, onImported, prepareImport, initialFile, onInitialFileTaken,
 }: {
+  /** a file already chosen in the Import menu */
+  initialFile?: File | null;
+  onInitialFileTaken?: () => void;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   projectId: string;
@@ -60,6 +63,12 @@ export function ExcelImportDialog({
   const close = (v: boolean) => { if (busy) return; if (!v) reset(); onOpenChange(v); };
 
   const patch = (key: string, p: Partial<Row>) => setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...p } : r)));
+
+  // the file picked in the Import menu ("Part List - Excel or CSV") is read as soon as this dialog is open
+  React.useEffect(() => {
+    if (open && initialFile) { void addFile(initialFile); onInitialFileTaken?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
 
   async function addFile(file: File) {
     if (!/\.xlsx$/i.test(file.name)) { toast.error("Please choose an .xlsx file (the SteelFlow template)"); return; }

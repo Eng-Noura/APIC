@@ -245,7 +245,14 @@ export function parseExcelParts(
     if (!head) { warnings.push(`Sheet "${sh.name}": the header row was not found (it needs Assembly and Part No. / Description columns). Use the SteelFlow template.`); continue; }
     sheetsRead.push(sh.name);
     const { col, headerRow } = head;
-    const cell = (r: ExcelCell[], f: Field) => (col[f] === undefined ? null : r[col[f]!] ?? null);
+    // kg / m and paint area are formulas in the template (they come from its Sections sheet): a formula that came out empty is stored by Excel
+    // as an empty string, which reads back as "no stored value" - for these two columns that simply means "not found", so they count as empty
+    // and the section library of the app is asked instead.
+    const lookupCols = new Set([col.kgPerM, col.paintArea].filter((x): x is number => x !== undefined));
+    const cell = (r: ExcelCell[], f: Field) => {
+      const v = col[f] === undefined ? null : r[col[f]!] ?? null;
+      return v === "#NOVALUE" && (f === "kgPerM" || f === "paintArea") ? null : v;
+    };
     const bad: string[] = [];
 
     for (let i = headerRow + 1; i < sh.rows.length; i++) {
@@ -266,7 +273,7 @@ export function parseExcelParts(
       const fail = (problem: string) => out.push({ ...base, body: null, problem });
 
       // an Excel error or an unsaved formula in any input the row uses
-      const errorCell = r.findIndex((v, ci) => isBad(v) && (Object.entries(col) as [Field, number][]).some(([f, idx]) => idx === ci && !["wtDwg", "remark"].includes(f)));
+      const errorCell = r.findIndex((v, ci) => isBad(v) && !(String(v) === "#NOVALUE" && lookupCols.has(ci)) && (Object.entries(col) as [Field, number][]).some(([f, idx]) => idx === ci && !["wtDwg", "remark"].includes(f)));
       if (errorCell >= 0) { fail(String(r[errorCell]) === "#NOVALUE" ? `A formula in column ${errorCell + 1} has no stored value - open the file in Excel, save it, and upload again` : `Excel shows ${String(r[errorCell])} in column ${errorCell + 1}`); bad.push(String(rowNo)); continue; }
 
       const qty = num(cell(r, "qtyPerSet"));

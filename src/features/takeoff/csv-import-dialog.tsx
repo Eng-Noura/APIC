@@ -42,8 +42,11 @@ function weightOf(r: Row, unit: "mm" | "m"): number {
 }
 
 export function CsvImportDialog({
-  open, onOpenChange, onImported, prepareImport,
+  open, onOpenChange, onImported, prepareImport, initialFile, onInitialFileTaken,
 }: {
+  /** a file already chosen in the Import menu */
+  initialFile?: File | null;
+  onInitialFileTaken?: () => void;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onImported: () => void;
@@ -67,6 +70,12 @@ export function CsvImportDialog({
   function patch(key: string, p: Partial<Row>) {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...p } : r)));
   }
+
+  // the file picked in the Import menu ("Part List - Excel or CSV") is read as soon as this dialog is open
+  React.useEffect(() => {
+    if (open && initialFile) { void addFile(initialFile); onInitialFileTaken?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
 
   async function addFile(file: File) {
     if (!/\.(csv|txt)$/i.test(file.name)) { toast.error("Please choose a .csv file"); return; }

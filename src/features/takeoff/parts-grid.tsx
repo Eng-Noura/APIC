@@ -15,6 +15,7 @@ import { useImportMode } from "@/features/nesting/import-mode-dialog";
 import { ActivityDialog } from "./activity-dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { toast } from "sonner";
+import { PART_LIST_FILE_ACCEPT, partListFileKind } from "./part-list-file";
 import { PartForm } from "./part-form";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
@@ -165,6 +166,15 @@ export function PartsGrid({
   const openGroup = (k: GroupKind) => { setGroupKind(k); setGroupOpen(true); };
   const [form, setForm] = React.useState<{ open: boolean; editing: TakeoffPartRow | null; drawingId: string }>({ open: false, editing: null, drawingId: "" });
   const [importOpen, setImportOpen] = React.useState<"dxf" | "csv" | "excel" | null>(null);
+  // "Part List — Excel or CSV": one file picker, the file type decides which reader opens
+  const partListInput = React.useRef<HTMLInputElement | null>(null);
+  const [pendingFile, setPendingFile] = React.useState<File | null>(null);
+  const takePartListFile = (f: File) => {
+    const kind = partListFileKind(f.name);
+    if (!kind) { toast.error("Choose an Excel (.xlsx) or CSV (.csv) file."); return; }
+    setPendingFile(f);
+    setImportOpen(kind);
+  };
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = React.useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
@@ -463,8 +473,13 @@ export function PartsGrid({
                   <DropdownMenuContent align="end" className="min-w-[18rem]">
                     <DropdownMenuItem onSelect={() => setImportOpen("dxf")}><FileUp className="h-3.5 w-3.5" /> DXF files — plates (2D Nesting)</DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setImportOpen("excel")}><FileSpreadsheet className="h-3.5 w-3.5" /> Excel sheet — all parts, 1D or accessories</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setImportOpen("csv")}><FileSpreadsheet className="h-3.5 w-3.5" /> CSV — sections, pipes &amp; accessories</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => partListInput.current?.click()}>
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      <span className="flex flex-col">
+                        <span>Part List — Excel or CSV</span>
+                        <span className="text-xs text-muted-foreground">The same Part List: the .xlsx template or a .csv</span>
+                      </span>
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <DrawingMenu label="Add Part" variant="default" icon={<Plus className="h-4 w-4" />} drawings={drawingList} onPick={openAdd} />
@@ -569,10 +584,14 @@ export function PartsGrid({
 
       {canCreate && (
         <>
+          <input ref={partListInput} type="file" accept={PART_LIST_FILE_ACCEPT} className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) takePartListFile(f); e.target.value = ""; }} />
           <DxfImportDialog open={importOpen === "dxf"} onOpenChange={(v) => !v && setImportOpen(null)} onImported={onChanged} prepareImport={prepareImport} />
-          <CsvImportDialog open={importOpen === "csv"} onOpenChange={(v) => !v && setImportOpen(null)} onImported={onChanged} prepareImport={prepareImport} />
+          <CsvImportDialog open={importOpen === "csv"} onOpenChange={(v) => !v && setImportOpen(null)} onImported={onChanged} prepareImport={prepareImport} initialFile={pendingFile} onInitialFileTaken={() => setPendingFile(null)} />
           <ExcelImportDialog
             open={importOpen === "excel"}
+            initialFile={pendingFile}
+            onInitialFileTaken={() => setPendingFile(null)}
             onOpenChange={(v) => !v && setImportOpen(null)}
             projectId={projectId}
             groupings={groupings}

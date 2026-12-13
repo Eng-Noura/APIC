@@ -367,12 +367,12 @@ export function PartForm({
                 <Label>Profile</Label>
                 <Input value={f.profile} onChange={(e) => setProfile(e.target.value)} placeholder="Pick from the list or type, e.g. IPE 120" list="steel-section-list" autoComplete="off" />
                 <datalist id="steel-section-list">
-                  {sections.library.map((s) => <option key={s.name} value={s.name}>{s.weightPerMeter} kg/m</option>)}
+                  {sections.library.map((s) => <option key={s.name} value={s.name}>{s.weightPerMeter} kg/m{s.paintAreaPerMeter ? ` · ${s.paintAreaPerMeter} m²/m` : ""}</option>)}
                 </datalist>
                 {known ? (
                   Number(f.weightPerMeter) === known.weightPerMeter ? (
                     <p className="text-xs text-emerald-700 dark:text-emerald-400">
-                      From the section library: {known.weightPerMeter} kg/m{known.custom ? " (your section)" : ""}. Press Edit next to the weight to change it.
+                      From the section library: {known.weightPerMeter} kg/m{known.paintAreaPerMeter ? ` · ${known.paintAreaPerMeter} m²/m` : ""}{known.custom ? " (your section)" : ""}. Press Edit next to the weight to change it.
                     </p>
                   ) : (
                     <p className="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
