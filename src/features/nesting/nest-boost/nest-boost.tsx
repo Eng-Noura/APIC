@@ -112,9 +112,82 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /**
- * The sheet sizes you have: a different size per thickness / material, or leftover sheets (with a quantity).
- * Leftover sheets are used first, then the sizes with no quantity limit; anything with no source here uses the default sheet.
+ * The sheet sizes, per thickness / material: every thickness of the parts list gets its own block with as many sizes as
+ * you like (3000x1500, 2400x1200 …), each with an optional quantity (leftovers). Sizes with a quantity are used first,
+ * then sizes with no quantity (as many as needed). A thickness with no size here uses the default sheet below.
  */
+const sameTxt = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function LotSizes({
+  title, rows, onAdd, onUpdate, onRemove, hint,
+}: {
+  title: string;
+  rows: SheetSource2D[];
+  onAdd: (sizes: string, qty: string) => string | null;
+  onUpdate: (id: number, patch: Partial<SheetSource2D>) => void;
+  onRemove: (id: number) => void;
+  hint?: string;
+}) {
+  const [sizes, setSizes] = React.useState("");
+  const [qty, setQty] = React.useState("");
+  const [err, setErr] = React.useState("");
+  const submit = () => {
+    if (!sizes.trim()) return;
+    const e = onAdd(sizes, qty);
+    setErr(e ?? "");
+    if (!e) setSizes("");
+  };
+  return (
+    <div className="space-y-1.5 rounded-md border border-border p-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-medium">{title}</div>
+        {rows.length === 0 && <span className="text-[11px] text-muted-foreground">{hint ?? "uses the default sheet"}</span>}
+      </div>
+      {rows.length > 0 && (
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              <th className="p-1 font-medium">Length</th>
+              <th className="p-1 font-medium">Width</th>
+              <th className="p-1 font-medium">Qty</th>
+              <th className="p-1" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.id} className="border-t border-border">
+                <td className="p-1"><Input type="number" min={0} className="h-8 w-20" value={x.W > 0 ? x.W : ""} onChange={(e) => onUpdate(x.id, { W: Number(e.target.value) || 0 })} /></td>
+                <td className="p-1"><Input type="number" min={0} className="h-8 w-20" value={x.H > 0 ? x.H : ""} onChange={(e) => onUpdate(x.id, { H: Number(e.target.value) || 0 })} /></td>
+                <td className="p-1"><Input type="number" min={0} className="h-8 w-16" placeholder="∞" value={x.qty ?? ""} onChange={(e) => onUpdate(x.id, { qty: e.target.value === "" ? null : Number(e.target.value) })} /></td>
+                <td className="p-1 text-right">
+                  <Button variant="ghost" size="sm" className="text-destructive" aria-label="Remove sheet size" onClick={() => onRemove(x.id)}>
+                    <Trash2 />
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="flex items-end gap-2 text-xs">
+        <label className="min-w-0 flex-1 space-y-1">Add size(s) (mm)
+          <Input
+            type="text" className="h-8 w-full" placeholder="3000x1500, 2400x1200x2"
+            value={sizes}
+            onChange={(e) => setSizes(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+          />
+        </label>
+        <label className="space-y-1">Qty each
+          <Input type="number" min={1} className="h-8 w-16" placeholder="∞" value={qty} onChange={(e) => setQty(e.target.value)} />
+        </label>
+        <Button size="sm" onClick={submit}><Plus /> Add</Button>
+      </div>
+      {err && <p className="text-xs text-destructive">{err}</p>}
+    </div>
+  );
+}
+
 function SheetSourcesPanel({
   cfg, setCfg, lots,
 }: {
@@ -123,37 +196,35 @@ function SheetSourcesPanel({
   lots: { key: string; th: number; material: string }[];
 }) {
   const sources = cfg.sources ?? [];
-  const [form, setForm] = React.useState({ th: "", material: "", sizes: "", qty: "" });
+  const [form, setForm] = React.useState({ th: "", material: "" });
   const [msg, setMsg] = React.useState("");
   const [stockBusy, setStockBusy] = React.useState(false);
   const set = (next: SheetSource2D[]) => setCfg({ ...cfg, sources: next });
   const update = (id: number, patch: Partial<SheetSource2D>) => set(sources.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const add = () => {
-    const { items, invalid } = parseSheetSizes(form.sizes, form.qty.trim() === "" ? null : Number(form.qty));
-    if (invalid.length) {
-      setMsg(`Cannot read: ${invalid.join(", ")}. Use length x width like "3000x1500, 2400x1200x2" (the last number = how many sheets).`);
-      return;
-    }
-    if (!items.length) {
-      setMsg("Enter at least one sheet size (length x width, mm).");
-      return;
-    }
-    const th = Number(form.th) || 0;
-    const material = form.material.trim();
+  const remove = (id: number) => set(sources.filter((y) => y.id !== id));
+
+  /** Adds "3000x1500, 2400x1200x2" for one thickness / material (sizes already there only gain quantity). Returns an error text or null. */
+  const addSizes = (th: number, material: string, text: string, qtyText: string): string | null => {
+    const { items, invalid } = parseSheetSizes(text, qtyText.trim() === "" ? null : Number(qtyText));
+    if (invalid.length) return `Cannot read: ${invalid.join(", ")}. Use length x width like "3000x1500, 2400x1200x2" (the last number = how many sheets).`;
+    if (!items.length) return "Enter at least one sheet size (length x width, mm).";
     let next = sources.slice();
     let id = Math.max(0, ...next.map((x) => x.id));
     for (const it of items) {
-      const same = next.findIndex((x) => x.th === th && x.material.trim().toLowerCase() === material.toLowerCase() && x.W === it.W && x.H === it.H);
+      const same = next.findIndex((x) => x.th === th && sameTxt(x.material, material) && x.W === it.W && x.H === it.H);
       if (same >= 0) next[same] = { ...next[same], qty: next[same].qty === null || it.qty === null ? null : next[same].qty! + it.qty };
       else next = [...next, { id: ++id, th, material, W: it.W, H: it.H, qty: it.qty }];
     }
     set(next);
-    setMsg("");
-    setForm((f) => ({ ...f, sizes: "" }));
+    return null;
   };
+
   const ths = [...new Set(lots.map((l) => l.th).filter((t) => t > 0))];
   const mats = [...new Set(lots.map((l) => l.material).filter(Boolean))];
-  /** The sheets and remnants of the company stock (thicknesses of this nest only) become sheet sources with their quantity. */
+  const inLot = (x: SheetSource2D, l: { th: number; material: string }) => x.th === l.th && sameTxt(x.material, l.material);
+  const others = sources.filter((x) => !lots.some((l) => inLot(x, l)));
+
+  /** The sheets and remnants of the company stock (thicknesses of this nest only) become sizes with their quantity. */
   const fromStock = async () => {
     setStockBusy(true);
     try {
@@ -164,7 +235,7 @@ function SheetSourcesPanel({
       let next = sources.slice();
       let id = Math.max(0, ...next.map((x) => x.id));
       for (const r of wanted) {
-        const same = next.findIndex((x) => x.th === r.thicknessMm && x.material.trim().toLowerCase() === r.material.trim().toLowerCase() && x.W === r.widthMm && x.H === r.heightMm);
+        const same = next.findIndex((x) => x.th === r.thicknessMm && sameTxt(x.material, r.material) && x.W === r.widthMm && x.H === r.heightMm);
         if (same >= 0) next[same] = { ...next[same], qty: next[same].qty === null ? null : next[same].qty! + r.qty };
         else next = [...next, { id: ++id, th: r.thicknessMm, material: r.material, W: r.widthMm, H: r.heightMm, qty: r.qty }];
       }
@@ -176,15 +247,33 @@ function SheetSourcesPanel({
       setStockBusy(false);
     }
   };
+
   return (
-    <div className="col-span-2 space-y-2 rounded-md border border-dashed border-border p-3">
-      <div className="text-xs font-medium">Sheets you have (optional)</div>
+    <div className="col-span-2 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-xs font-medium">Sheet sizes by thickness</div>
+        <Button size="sm" variant="outline" onClick={() => void fromStock()} disabled={stockBusy} title="Use the sheets and remnants you hold in stock">
+          {stockBusy ? <Loader2 className="animate-spin" /> : <Boxes />} Add from stock
+        </Button>
+      </div>
       <p className="text-[11px] text-muted-foreground">
-        A different sheet size for each thickness, or leftover sheets. Sheets with a quantity (leftovers) are used first, then sizes with no quantity
-        (as many as needed). A thickness / material with nothing here uses the default sheet above.
+        Each thickness can have its own sheet size, and more than one size. Sizes with a quantity (leftovers) are used first, then sizes with no
+        quantity (as many as needed). A thickness with no size here uses the default sheet below.
       </p>
-      {sources.length > 0 && (
-        <div className="overflow-x-auto">
+      {lots.length === 0 && <p className="text-[11px] text-muted-foreground">Import parts to see their thicknesses here, or add a thickness below.</p>}
+      {lots.map((l) => (
+        <LotSizes
+          key={l.key}
+          title={`${l.material ? `${l.material} • ` : ""}${l.th ? `${l.th} mm` : "thickness ?"}`}
+          rows={sources.filter((x) => inLot(x, l))}
+          onAdd={(t, q) => addSizes(l.th, l.material, t, q)}
+          onUpdate={update}
+          onRemove={remove}
+        />
+      ))}
+      {others.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-border p-2">
+          <div className="text-xs font-medium">Other sizes (any thickness / not in the parts list)</div>
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="text-left text-muted-foreground">
@@ -197,15 +286,15 @@ function SheetSourcesPanel({
               </tr>
             </thead>
             <tbody>
-              {sources.map((x) => (
+              {others.map((x) => (
                 <tr key={x.id} className="border-t border-border">
                   <td className="p-1"><Input type="number" min={0} step="any" className="h-8 w-16" placeholder="any" value={x.th > 0 ? x.th : ""} onChange={(e) => update(x.id, { th: Number(e.target.value) || 0 })} /></td>
                   <td className="p-1"><Input type="text" className="h-8 w-20" placeholder="any" value={x.material} onChange={(e) => update(x.id, { material: e.target.value })} /></td>
                   <td className="p-1"><Input type="number" min={0} className="h-8 w-20" value={x.W > 0 ? x.W : ""} onChange={(e) => update(x.id, { W: Number(e.target.value) || 0 })} /></td>
                   <td className="p-1"><Input type="number" min={0} className="h-8 w-20" value={x.H > 0 ? x.H : ""} onChange={(e) => update(x.id, { H: Number(e.target.value) || 0 })} /></td>
                   <td className="p-1"><Input type="number" min={0} className="h-8 w-16" placeholder="∞" value={x.qty ?? ""} onChange={(e) => update(x.id, { qty: e.target.value === "" ? null : Number(e.target.value) })} /></td>
-                  <td className="p-1">
-                    <Button variant="ghost" size="sm" className="text-destructive" aria-label="Remove sheet size" onClick={() => set(sources.filter((y) => y.id !== x.id))}>
+                  <td className="p-1 text-right">
+                    <Button variant="ghost" size="sm" className="text-destructive" aria-label="Remove sheet size" onClick={() => remove(x.id)}>
                       <Trash2 />
                     </Button>
                   </td>
@@ -215,29 +304,27 @@ function SheetSourcesPanel({
           </table>
         </div>
       )}
-      <div className="flex flex-wrap items-end gap-2 text-xs">
-        <label className="space-y-1">Thickness
-          <Input type="number" min={0} step="any" list="sheet-src-th" className="h-8 w-20" placeholder="any" value={form.th} onChange={(e) => setForm((f) => ({ ...f, th: e.target.value }))} />
-        </label>
-        <label className="space-y-1">Material
-          <Input type="text" list="sheet-src-mat" className="h-8 w-24" placeholder="any" value={form.material} onChange={(e) => setForm((f) => ({ ...f, material: e.target.value }))} />
-        </label>
-        <label className="space-y-1">Sizes (mm)
-          <Input
-            type="text" className="h-8 w-52" placeholder="3000x1500, 2400x1200x2"
-            value={form.sizes}
-            onChange={(e) => setForm((f) => ({ ...f, sizes: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === "Enter") add(); }}
+      <details className="rounded-md border border-dashed border-border p-2 text-xs">
+        <summary className="cursor-pointer text-muted-foreground">Add sizes for another thickness / material</summary>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <label className="space-y-1">Thickness
+            <Input type="number" min={0} step="any" list="sheet-src-th" className="h-8 w-20" placeholder="any" value={form.th} onChange={(e) => setForm((f) => ({ ...f, th: e.target.value }))} />
+          </label>
+          <label className="space-y-1">Material
+            <Input type="text" list="sheet-src-mat" className="h-8 w-24" placeholder="any" value={form.material} onChange={(e) => setForm((f) => ({ ...f, material: e.target.value }))} />
+          </label>
+        </div>
+        <div className="mt-2">
+          <LotSizes
+            title={`${form.material.trim() ? `${form.material.trim()} • ` : ""}${Number(form.th) > 0 ? `${Number(form.th)} mm` : "any thickness"}`}
+            rows={[]}
+            hint="type the sizes below"
+            onAdd={(t, q) => addSizes(Number(form.th) || 0, form.material.trim(), t, q)}
+            onUpdate={update}
+            onRemove={remove}
           />
-        </label>
-        <label className="space-y-1">Qty each
-          <Input type="number" min={1} className="h-8 w-16" placeholder="∞" value={form.qty} onChange={(e) => setForm((f) => ({ ...f, qty: e.target.value }))} />
-        </label>
-        <Button size="sm" onClick={add}><Plus /> Add</Button>
-        <Button size="sm" variant="outline" onClick={() => void fromStock()} disabled={stockBusy} title="Use the sheets and remnants you hold in stock">
-          {stockBusy ? <Loader2 className="animate-spin" /> : <Boxes />} Add from stock
-        </Button>
-      </div>
+        </div>
+      </details>
       <datalist id="sheet-src-th">{ths.map((t) => <option key={t} value={t} />)}</datalist>
       <datalist id="sheet-src-mat">{mats.map((m) => <option key={m} value={m} />)}</datalist>
       {msg && <p className="text-xs text-destructive">{msg}</p>}
@@ -2807,6 +2894,8 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
           )}
         </div>
       )}
+      <SheetSourcesPanel cfg={cfg} setCfg={setCfg} lots={lots} />
+      <div className="col-span-2 -mb-1 text-xs font-medium">Default sheet <span className="font-normal text-muted-foreground">— for any thickness with no size above</span></div>
       <Field label="Sheet length (mm)">
         <Input type="number" disabled={lockSheet} value={lockSheet && resS ? String(resS.W) : cfg.W} onChange={(e) => setCfg({ ...cfg, W: e.target.value })} />
       </Field>
@@ -2846,7 +2935,6 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
         <Checkbox checked={cfg.common} onCheckedChange={(v) => setCfg({ ...cfg, common: v === true })} />
         Common cut line (no gap inside pair)
       </label>
-      <SheetSourcesPanel cfg={cfg} setCfg={setCfg} lots={lots} />
     </div>
   );
 
