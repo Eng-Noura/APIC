@@ -33,10 +33,8 @@ function TakeoffTopBar({ showScrap, showPricing }: { showScrap: boolean; showPri
   const pathname = usePathname();
   const isNesting = pathname?.startsWith("/takeoff/nesting") ?? false;
   const isScrap = pathname?.startsWith("/takeoff/scrap-management") ?? false;
-  const isNozzles = pathname?.startsWith("/takeoff/nozzles") ?? false;
   const isPricing = pathname?.startsWith("/takeoff/pricing") ?? false;
-  const isRates = pathname?.startsWith("/takeoff/rate-library") ?? false;
-  const isStandard = !isNesting && !isScrap && !isNozzles && !isPricing && !isRates;
+  const isStandard = !isNesting && !isScrap && !isPricing;
 
   return (
     <div className="space-y-4">
@@ -66,16 +64,6 @@ function TakeoffTopBar({ showScrap, showPricing }: { showScrap: boolean; showPri
             Pricing
           </Link>
         )}
-        {showPricing && (
-          <Link href="/takeoff/rate-library" className={activeTabClass(isRates)}>
-            Rate Library
-          </Link>
-        )}
-        {/* TEMP-HIDDEN (Nozzles) - uncomment to restore, or delete for good later.
-        <Link href="/takeoff/nozzles" className={activeTabClass(isNozzles)}>
-          Nozzles
-        </Link>
-        */}
       </div>
     </div>
   );

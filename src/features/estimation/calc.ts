@@ -3,7 +3,7 @@
  * figure from stored inputs with these functions and the page uses the SAME functions to update instantly while
  * the user types.
  *
- * Money rules: each line is rounded to 2 dp (half away from zero, the app-wide policy in pricing/engine/rounding),
+ * Money rules: each line is rounded to 2 dp (half away from zero, the app-wide policy in ./rounding),
  * and totals are sums of those rounded lines held as integer cents, so totals always equal the sum of what is shown.
  *
  * v2 (item-based): material lines, subcontractor lines and project costs may belong to one BOQ item (itemId) or to the
@@ -14,7 +14,7 @@
  * sheets, not for the parts), so it is never added again. Recovered scrap value is only deducted when the
  * estimator turns "credit recovered scrap" on.
  */
-import { roundMoney } from "@/features/pricing/engine/rounding";
+import { roundMoney } from "./rounding";
 import { calculateScrapRow, calculateScrapTotals, type ScrapTotals } from "@/server/calc/scrap-management";
 
 export const toCents = (x: number): number => (Number.isFinite(x) ? Math.round(roundMoney(x) * 100) : 0);

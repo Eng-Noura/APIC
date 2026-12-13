@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, FolderKanban, Users2, UserCog, Settings, Ruler, BookOpen,
-  List, CalendarRange, FileText, Boxes, PieChart, BarChart3, Recycle, FolderOpen, Truck, Layers, BadgeDollarSign, BookMarked,
+  List, CalendarRange, FileText, Boxes, PieChart, BarChart3, Recycle, FolderOpen, Truck, Layers, BadgeDollarSign,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { Role } from "@prisma/client";
@@ -47,7 +47,6 @@ export const NAV_ITEMS: NavItem[] = [
     children: [
       { key: "takeoff", label: "Part List & Nesting", icon: Layers, href: "/takeoff" },
       { key: "pricing", label: "Pricing", icon: BadgeDollarSign, href: "/takeoff/pricing", permission: "pricing.view" },
-      { key: "rates", label: "Rate Library", icon: BookMarked, href: "/takeoff/rate-library", permission: "pricing.view" },
     ],
   },
   { label: "Procurement & Stock", href: "/procurement", icon: Truck },

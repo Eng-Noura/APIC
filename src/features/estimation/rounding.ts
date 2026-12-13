@@ -1,7 +1,6 @@
 /**
- * Rounding policy (PROPOSED — decision 5 still open).
- * The engine never rounds: Excel doesn't, and we must match it to floating-point precision.
- * Round ONLY (a) for display and (b) when persisting a snapshot, with these decimals:
+ * Rounding policy for money.
+ * Round for display and when persisting, with these decimals:
  *   money 2 dp · rates 4 dp · factors/percentages 4 dp. Half rounds away from zero.
  */
 export const ROUNDING = { money: 2, rate: 4, factor: 4 } as const;
