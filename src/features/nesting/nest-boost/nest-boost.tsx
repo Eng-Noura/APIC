@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useImportMode } from "../import-mode-dialog";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Circle as CircleIcon, Copy, Download, Eye, FileSpreadsheet, FolderInput, Gauge, Info, Layers, Loader2, Maximize2, Minimize2, MoreVertical, PackageCheck, Plus, Recycle, Redo2, RotateCcw, Save, Scissors, Search, Shapes, Square, SlidersHorizontal, Trash2, Triangle as TriangleIcon, TriangleAlert, Undo2, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Circle as CircleIcon, Copy, Download, Eye, FolderInput, Gauge, Info, Layers, Loader2, Maximize2, Minimize2, MoreVertical, PackageCheck, Plus, Recycle, Redo2, RotateCcw, Save, Scissors, Search, Shapes, Square, SlidersHorizontal, Trash2, Triangle as TriangleIcon, TriangleAlert, Undo2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useTakeoffProject } from "@/features/takeoff/project-context";
 import type { TakeoffDrawingRow } from "@/features/takeoff/types";
@@ -1381,7 +1381,6 @@ function ResultSection({ title, hint, children }: { title: string; hint?: string
 
 export function NestBoost({ active = true }: { active?: boolean } = {}) {
   const { projectId, nestingQueue, clearNestingQueue, ensureWorkspace, consumeFresh, workspaceId, workspaceLabel } = useTakeoffProject();
-  const [reporting, setReporting] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
   // Files chosen but not added yet: the popup lists every part they contain; "Add" puts them in the list.
   const [pendingImport, setPendingImport] = React.useState<ImportPreview | null>(null);
@@ -2664,22 +2663,6 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     return () => register2D(null);
   }, [result, running, getReportInput]);
 
-  /** Excel report: material used, scrap (m² / kg), parts nested and a picture of every sheet. */
-  async function exportReport() {
-    const input = getReportInput();
-    if (!input) return;
-    setReporting(true);
-    try {
-      const [{ buildReport2D }, { saveBlob }] = await Promise.all([import("./../report/report-2d"), import("./../report/excel-common")]);
-      saveBlob(await buildReport2D(input), "nesting-report-2d.xlsx");
-      toast.success("Report downloaded");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create the report");
-    } finally {
-      setReporting(false);
-    }
-  }
-
   /** Ctrl+Z / Ctrl+Y (also the buttons): step through hand edits of the nest. Not while something is in hand. */
   const stepHistory = React.useCallback(
     (dir: "undo" | "redo") => {
@@ -3200,9 +3183,6 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
                 <DropdownMenuItem disabled={!canExport} onSelect={() => exportDxf()}>
                   <Download /> Export DXF
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canExport || reporting} onSelect={() => void exportReport()}>
-                  <FileSpreadsheet /> Excel report (.xlsx)
-                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -3635,9 +3615,6 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
             />
             <Button variant="secondary" onClick={saveNest} disabled={!canExport} title="Keep this nest so you can try another one and compare them">
               <Save /> Save this nest
-            </Button>
-            <Button onClick={exportReport} disabled={!canExport || reporting} title="Excel report: material used, scrap, parts nested and a picture of every sheet">
-              {reporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />} Create report (.xlsx)
             </Button>
           </div>
           {problems.length > 0 && (

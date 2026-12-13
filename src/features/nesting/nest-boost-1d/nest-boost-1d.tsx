@@ -237,7 +237,6 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   const sourceCounters = React.useRef<Counters1D>({ id: 100000, sn: 0 });
 
   const { projectId, nestingQueue1D, clearNestingQueue1D, ensureWorkspace, consumeFresh, workspaceId, workspaceLabel } = useTakeoffProject();
-  const [reporting, setReporting] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
   const [importMsg, setImportMsg] = React.useState("");
   // Takeoff part ids already imported, so pressing Import twice never doubles quantities.
@@ -711,22 +710,6 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     return () => register1D(null);
   }, [canExport, getReportInput]);
 
-  /** Excel report: bars used, scrap, parts cut, cut list and a picture of every layout. */
-  async function exportReport() {
-    const input = getReportInput();
-    if (!input) return;
-    setReporting(true);
-    try {
-      const [{ buildReport1D }, { saveBlob }] = await Promise.all([import("../report/report-1d"), import("../report/excel-common")]);
-      saveBlob(await buildReport1D(input), "nesting-report-1d.xlsx");
-      toast.success("Report downloaded");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not create the report");
-    } finally {
-      setReporting(false);
-    }
-  }
-
   const summary = result && resS ? overallStats(result, sources) : null;
 
   // ---- workspace chrome (display only): workflow steps, header exports, result numbers
@@ -760,9 +743,6 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={!canExport} onSelect={() => result && resS && download("cut-list.csv", buildCutListCsv(result, resS), "text/csv")}>
                   <Download /> Cut list (.csv)
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!canExport || reporting} onSelect={() => void exportReport()}>
-                  <FileSpreadsheet /> Excel report (.xlsx)
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -959,13 +939,6 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                     }}
                   />
                 ))}
-              </div>
-            )}
-            {canExport && (
-              <div className="mt-4 flex justify-end border-t border-border pt-3">
-                <Button onClick={exportReport} disabled={reporting} title="Excel report: bars used, scrap, parts cut, cut list and a picture of every layout">
-                  {reporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />} Create report (.xlsx)
-                </Button>
               </div>
             )}
           {result && (result.notes?.length ?? 0) > 0 && (

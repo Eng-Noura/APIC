@@ -506,7 +506,7 @@ const ALL_SECTIONS: DocSection[] = [
         rows: [
           ["Name (optional) + Save this nest", "Keeps the current nest with its settings and parts so you can try another. Enter also saves."],
           ["Saved nests", "Table of saved attempts with their utilization so you can compare. **Show** reopens one (settings and parts restored), the pencil renames, the bin deletes."],
-          ["Create report (.xlsx)", "Excel report: material used, scrap, parts nested and a picture of every sheet."],
+          ["Create project report (.xlsx)", "One Excel file for the whole project (2D and 1D together), at the bottom of the page: Part List, raw material, scrap & cost, and the nested plates and bars."],
           ["Export DXF", "Nested sheets as a DXF file (in Sheet & settings)."],
         ],
       },
@@ -614,7 +614,7 @@ const ALL_SECTIONS: DocSection[] = [
           "Identical bars are grouped into **layouts** with a repeat count — set the saw once and repeat.",
           "Each bar shows its length: type a shorter length or press **Fit to cuts** to shrink it to just fit its cuts (less material, less scrap); **Reset to stock length** restores it.",
           "Warnings appear for pieces that could not be cut (longer than any stock) and for “dead” rests.",
-          "**cut-list.txt** and **cut-list.csv** buttons export the cutting list. **Create report (.xlsx)** exports bars used, scrap, parts cut, cut list and a picture of every layout.",
+          "**cut-list.txt** and **cut-list.csv** buttons export the cutting list. The **Create project report (.xlsx)** button at the bottom of the page exports the 1D bars (and the 2D plates) together with the Part List.",
         ],
       },
     ],
