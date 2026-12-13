@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import type { ProjectInput } from "@/server/validators/project";
 import { logActivity } from "./activity-log.service";
@@ -105,7 +106,7 @@ export async function duplicateProject(sourceId: string, name: string, userId: s
       partGroups: true,
       workOrderGroups: true,
       scopeItems: true,
-      takeoffDrawings: { include: { parts: { include: { dxf: true } } } },
+      takeoffDrawings: { include: { parts: true } },
     },
   });
   if (!src) return null;
@@ -174,7 +175,7 @@ export async function duplicateProject(sourceId: string, name: string, userId: s
           data: { projectId: project.id, drawingNumber: d.drawingNumber, title: d.title, weightFromDwg: d.weightFromDwg, sortOrder: d.sortOrder },
         });
         for (const p of d.parts) {
-          const np = await tx.takeoffPart.create({
+          await tx.takeoffPart.create({
             data: {
               drawingId: nd.id,
               itemNo: p.itemNo,
@@ -204,30 +205,14 @@ export async function duplicateProject(sourceId: string, name: string, userId: s
               nestPartId: p.nestPartId,
               nestSyncedQty: p.nestSyncedQty,
               nestSyncedAt: p.nestSyncedAt,
+              // the DXF (same file in storage, shared by the copy) and the shape read from it
+              dxfFileName: p.dxfFileName, dxfFilePath: p.dxfFilePath, dxfFileSize: p.dxfFileSize, dxfValid: p.dxfValid, dxfError: p.dxfError,
+              dxfUnits: p.dxfUnits, dxfUnitsWarning: p.dxfUnitsWarning, dxfAreaSqm: p.dxfAreaSqm, dxfBboxWidthMm: p.dxfBboxWidthMm,
+              dxfBboxHeightMm: p.dxfBboxHeightMm, dxfOuterContours: p.dxfOuterContours, dxfHoleCount: p.dxfHoleCount,
+              dxfGeometry: (p.dxfGeometry as object) ?? Prisma.DbNull, dxfUploadedAt: p.dxfUploadedAt,
+              shapeKind: p.shapeKind, shapeDims: (p.shapeDims as object) ?? Prisma.DbNull,
             },
           });
-          if (p.dxf) {
-            const x = p.dxf;
-            await tx.partDxf.create({
-              data: {
-                takeoffPartId: np.id,
-                uploadedById: userId,
-                fileName: x.fileName,
-                filePath: x.filePath,
-                fileSize: x.fileSize,
-                valid: x.valid,
-                errorMessage: x.errorMessage,
-                unitsDetected: x.unitsDetected,
-                areaSqm: x.areaSqm,
-                bboxWidthMm: x.bboxWidthMm,
-                bboxHeightMm: x.bboxHeightMm,
-                outerContourCount: x.outerContourCount,
-                holeCount: x.holeCount,
-                unitsWarning: x.unitsWarning,
-                geometryJson: (x.geometryJson as object) ?? undefined,
-              },
-            });
-          }
         }
       }
 

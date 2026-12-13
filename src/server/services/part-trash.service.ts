@@ -1,7 +1,7 @@
 // Trash of the Part List.
 //
 // A deleted part is really deleted — so no cost, weight, production or nesting query anywhere has to know about a
-// "deleted" flag — but a full copy of it (every column + its DXF record) is kept here for TRASH_DAYS, so a wrong delete
+// "deleted" flag — but a full copy of it (every column, the DXF columns included) is kept here for TRASH_DAYS, so a wrong delete
 // can be undone. The DXF file itself is never removed from storage by a delete, so a restored part gets it back.
 //
 //   trashPart(id)        before a part is deleted   -> returns the trash id (the "Undo" of the toast)
@@ -38,23 +38,15 @@ export async function reviveRow(saved: Rec, opts: { dropNestLink: boolean }): Pr
   return s;
 }
 
-/** The saved DXF record as data for `partDxf.create`. */
-export function dxfData(saved: Rec, partId: string): Rec {
-  const d: Rec = { ...saved, takeoffPartId: partId };
-  delete d.id;
-  if (d.geometryJson === null) delete d.geometryJson; // a nullable JSON column does not take a plain null: leaving it out stores null
-  return d;
-}
-
 export class TrashError extends Error {
   constructor(message: string, public status = 409) { super(message); }
 }
 
-/** Copy of the part (and its DXF record) into the trash. Call it right before the delete. */
+/** Copy of the part (its DXF columns come with it) into the trash. Call it right before the delete. */
 export async function trashPart(partId: string, userId: string): Promise<string | null> {
-  const row = await prisma.takeoffPart.findUnique({ where: { id: partId }, include: { dxf: true, drawing: { select: { projectId: true, drawingNumber: true } } } });
+  const row = await prisma.takeoffPart.findUnique({ where: { id: partId }, include: { drawing: { select: { projectId: true, drawingNumber: true } } } });
   if (!row) return null;
-  const { dxf, drawing, ...part } = row;
+  const { drawing, ...part } = row;
   const copy = await prisma.takeoffPartTrash.create({
     data: {
       projectId: drawing.projectId,
@@ -63,7 +55,6 @@ export async function trashPart(partId: string, userId: string): Promise<string 
       partId: part.id,
       description: part.description,
       snapshot: JSON.parse(JSON.stringify(part)),
-      dxf: dxf ? JSON.parse(JSON.stringify(dxf)) : undefined,
       deletedById: userId,
     },
     select: { id: true },
@@ -118,7 +109,6 @@ export async function restoreFromTrash(trashId: string, userId: string) {
 
   const restored = await prisma.$transaction(async (tx) => {
     const part = await tx.takeoffPart.create({ data: s as never });
-    if (t.dxf) await tx.partDxf.create({ data: dxfData(t.dxf as Rec, part.id) as never });
     await tx.takeoffPartTrash.delete({ where: { id: trashId } });
     return part;
   });

@@ -72,7 +72,7 @@ export async function getEligibleNestingParts(projectId: string): Promise<Eligib
   await ensureNestInSync(projectId);
   const parts = await prisma.takeoffPart.findMany({
     where: { drawing: { projectId }, partType: { not: "ACCESSORY" } },
-    include: { dxf: true, drawing: { select: { id: true, drawingNumber: true, title: true } } },
+    include: { drawing: { select: { id: true, drawingNumber: true, title: true } } },
     orderBy: [{ drawing: { drawingNumber: "asc" } }, { itemNo: "asc" }],
   });
 
@@ -92,7 +92,7 @@ export async function getEligibleNestingParts(projectId: string): Promise<Eligib
       });
       continue;
     }
-    if (!part.dxf) {
+    if (!part.dxfFilePath) {
       excluded.push({
         id: part.id,
         itemNo: part.itemNo,
@@ -104,19 +104,19 @@ export async function getEligibleNestingParts(projectId: string): Promise<Eligib
       });
       continue;
     }
-    if (!part.dxf.valid) {
+    if (!part.dxfValid) {
       excluded.push({
         id: part.id,
         itemNo: part.itemNo,
         description: part.description,
         qty: part.qty,
         reason: "DXF invalid",
-        detail: part.dxf.errorMessage,
+        detail: part.dxfError,
         drawing: part.drawing,
       });
       continue;
     }
-    if (!part.dxf.geometryJson) {
+    if (!part.dxfGeometry) {
       excluded.push({
         id: part.id,
         itemNo: part.itemNo,
@@ -167,9 +167,9 @@ export async function getEligibleNestingParts(projectId: string): Promise<Eligib
       material,
       thicknessMm: part.thicknessMm,
       qty: part.qty,
-      dxfAreaSqm: part.dxf.areaSqm,
-      bboxWidthMm: part.dxf.bboxWidthMm,
-      bboxHeightMm: part.dxf.bboxHeightMm,
+      dxfAreaSqm: part.dxfAreaSqm,
+      bboxWidthMm: part.dxfBboxWidthMm,
+      bboxHeightMm: part.dxfBboxHeightMm,
       drawing: part.drawing,
     });
   }

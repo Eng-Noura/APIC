@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { diffSnapshots, planApply, sameState, undoLabel, type Snap } from "./part-undo";
 
-const snap = (over: Record<string, unknown> = {}, dxf: Record<string, unknown> | null = null): Snap => ({
-  row: { id: "p1", description: "Plate A", qty: 2, thicknessMm: 12, updatedAt: "2026-01-01T00:00:00Z", ...over }, dxf,
+const snap = (over: Record<string, unknown> = {}): Snap => ({
+  row: { id: "p1", description: "Plate A", qty: 2, thicknessMm: 12, updatedAt: "2026-01-01T00:00:00Z", ...over },
 });
 const map = (...s: Snap[]) => new Map(s.map((x) => [x.row.id as string, x]));
 
@@ -12,7 +12,7 @@ describe("sameState", () => {
   });
   it("sees a real difference, in the row or in the DXF", () => {
     expect(sameState(snap(), snap({ qty: 3 }))).toBe(false);
-    expect(sameState(snap({}, { fileName: "a.dxf" }), snap({}, { fileName: "b.dxf" }))).toBe(false);
+    expect(sameState(snap({ dxfFileName: "a.dxf" }), snap({ dxfFileName: "b.dxf" }))).toBe(false);
     expect(sameState(snap(), null)).toBe(false);
     expect(sameState(null, null)).toBe(true);
   });

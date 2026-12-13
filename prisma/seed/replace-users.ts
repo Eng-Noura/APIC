@@ -49,7 +49,6 @@ async function main() {
       prisma.scopeItem.updateMany({ where: { createdById: { in: ids } }, data: { createdById: heir.id } }),
       prisma.notice.updateMany({ where: { createdById: { in: ids } }, data: { createdById: heir.id } }),
       prisma.meetingMinute.updateMany({ where: { createdById: { in: ids } }, data: { createdById: heir.id } }),
-      prisma.partDxf.updateMany({ where: { uploadedById: { in: ids } }, data: { uploadedById: heir.id } }),
       prisma.nestingJob.updateMany({ where: { createdById: { in: ids } }, data: { createdById: heir.id } }),
       prisma.nestingRun.updateMany({ where: { createdById: { in: ids } }, data: { createdById: heir.id } }),
       prisma.user.deleteMany({ where: { id: { in: ids } } }),

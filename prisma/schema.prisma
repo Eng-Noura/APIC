@@ -86,7 +86,6 @@ model User {
   scopeItems         ScopeItem[]       @relation("ScopeItemCreatedBy")
   notices            Notice[]          @relation("NoticeCreatedBy")
   meetingMinutes     MeetingMinute[]   @relation("MeetingMinuteCreatedBy")
-  uploadedDxfFiles   PartDxf[]         @relation("PartDxfUploadedBy")
   createdNestingJobs NestingJob[]      @relation("NestingJobCreatedBy")
   createdNestingRuns NestingRun[]      @relation("NestingRunCreatedBy")
   nestingHistory     NestingHistory[]
@@ -295,9 +294,27 @@ model TakeoffPart {
   nestSyncedQty Int?
   nestSyncedAt  DateTime?
 
-  // Optional DXF Nesting extension (Phase 1) — a TakeoffPart works exactly
-  // as before whether or not these are ever populated.
-  dxf               PartDxf?
+  // The part's DXF (all optional). dxfFilePath = null means the part has no DXF. The file lives in blob storage;
+  // everything read from it is kept here, so the part is one row. Geometry is in mm; shapeKind / shapeDims are
+  // worked out when the file is uploaded (see src/server/calc/dxf-shape.ts):
+  //   CIRCLE {d}   RECTANGLE {w,h} (w = longer side; holes are counted in dxfHoleCount)   COMPLEX (no dims)
+  dxfFileName       String?
+  dxfFilePath       String?
+  dxfFileSize       Int?
+  dxfValid          Boolean?
+  dxfError          String? // reason when dxfValid = false
+  dxfUnits          String? // $INSUNITS as detected, reported as-is
+  dxfUnitsWarning   String? // bbox looks implausible for the unit (advisory only)
+  dxfAreaSqm        Float? // net area (outer - holes) in m2
+  dxfBboxWidthMm    Float?
+  dxfBboxHeightMm   Float?
+  dxfOuterContours  Int?
+  dxfHoleCount      Int?
+  dxfGeometry       Json? // { outer: {x,y}[], holes: {x,y}[][] } in mm
+  dxfUploadedAt     DateTime?
+  shapeKind         PartShapeKind?
+  shapeDims         Json?
+
   nestingJobItems   NestingJobItem[]
   // Phase 2A: historical placements referencing this part across nesting
   // runs. onDelete: Restrict on the placement side — see NestingPlacement.
@@ -321,7 +338,6 @@ model TakeoffPartTrash {
   partId        String // the id the part had
   description   String
   snapshot      Json // every column of the part
-  dxf           Json? // the part's DXF record (the file itself stays in storage)
   deletedAt     DateTime @default(now())
   deletedById   String?
 
@@ -480,58 +496,18 @@ enum PartSide {
 // This is an ADDITIONAL, optional workflow layered on top of the existing
 // Standard Calculations (TakeoffPart) system above. Nothing above this
 // section changes. A TakeoffPart works exactly as before whether or not it
-// ever gets a PartDxf attached.
+// ever gets a DXF attached.
 //
-//   TakeoffPart --(0..1)--> PartDxf            (actual uploaded geometry)
+//   TakeoffPart carries its own DXF columns      (actual uploaded geometry)
 //   Project     --(0..*)--> NestingJob          (a batch of parts to nest)
 //   NestingJob  --(0..*)--> NestingJobItem --> TakeoffPart (reference only,
 //                                               never a duplicate/copy)
 // ----------------------------------------------------------------------------
 
-// The parsed, normalized result of a DXF upload for one TakeoffPart.
-// One-to-one and fully optional — existing/older TakeoffPart rows simply
-// have no PartDxf row at all.
-model PartDxf {
-  id String @id @default(cuid())
-
-  fileName String
-  filePath String
-  fileSize Int?
-
-  valid        Boolean @default(false)
-  errorMessage String? // human-readable reason when valid = false
-
-  // Detected/declared DXF units ($INSUNITS), reported as-is for transparency
-  // — all derived numeric fields below are already normalized to mm / m².
-  unitsDetected String?
-
-  areaSqm      Float? // actual net geometry area (outer − holes), not bbox
-  bboxWidthMm  Float?
-  bboxHeightMm Float?
-
-  outerContourCount Int? // should be exactly 1 for a valid single-part DXF
-  holeCount         Int? @default(0)
-
-  // Set when the bounding box looks implausible for the detected unit
-  // (e.g. a part coming out several metres across) — usually means
-  // $INSUNITS in the source file doesn't match how it was actually drawn.
-  // Null when the size looks sane. Purely advisory, never blocks upload.
-  unitsWarning String?
-
-  // Normalized outer contour + hole contours (arrays of {x,y} in mm), kept
-  // as JSON so the future nesting engine has the real shape to work with —
-  // never re-derived from the bounding box.
-  geometryJson Json?
-
-  uploadedAt DateTime @default(now())
-
-  takeoffPartId String      @unique
-  takeoffPart   TakeoffPart @relation(fields: [takeoffPartId], references: [id], onDelete: Cascade)
-
-  uploadedById String
-  uploadedBy   User   @relation("PartDxfUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
-
-  @@map("part_dxf_files")
+enum PartShapeKind {
+  CIRCLE
+  RECTANGLE
+  COMPLEX
 }
 
 enum NestingJobStatus {
@@ -661,7 +637,7 @@ model NestingSource {
 // results. NestingSheet therefore snapshots material/thickness/width/length
 // at creation time instead of reading them live off NestingSource.
 // NestingPlacement still references the live TakeoffPart (geometry keeps
-// coming from TakeoffPart -> PartDxf -> geometryJson) — full part-geometry
+// coming from TakeoffPart.dxfGeometry) — full part-geometry
 // snapshotting is explicitly out of scope for this phase; see report.
 // ----------------------------------------------------------------------------
 

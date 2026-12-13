@@ -10,9 +10,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const { res } = await requirePermission("takeoff.view");
   if (res) return res;
   const { id } = await params;
-  const dxf = await prisma.partDxf.findUnique({ where: { takeoffPartId: id } });
-  if (!dxf) return NextResponse.json({ error: "No DXF for this part" }, { status: 404 });
-  const upstream = await fetch(dxf.filePath);
+  const part = await prisma.takeoffPart.findUnique({ where: { id }, select: { dxfFilePath: true } });
+  if (!part?.dxfFilePath) return NextResponse.json({ error: "No DXF for this part" }, { status: 404 });
+  const upstream = await fetch(part.dxfFilePath);
   if (!upstream.ok) return NextResponse.json({ error: "Could not read the stored DXF file" }, { status: 502 });
   return new NextResponse(await upstream.text(), {
     headers: { "Content-Type": "application/dxf; charset=utf-8", "Cache-Control": "no-store" },

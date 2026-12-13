@@ -1,7 +1,9 @@
 import { put, del } from "@vercel/blob";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/client";
 import { parseDxf } from "@/server/calc/dxf";
+import { detectShape } from "@/server/calc/dxf-shape";
+import { partDxfInfo } from "@/server/calc/part-dxf";
 import { logActivity, logPartEvents } from "./activity-log.service";
 
 // The parser returns a strongly-typed { outer, holes } shape (see
@@ -42,58 +44,44 @@ export async function saveAndParseDxf(takeoffPartId: string, file: File, userId:
 
   // If this part already had a DXF, drop the old blob so uploads don't
   // pile up forever in storage — best effort, never blocks the save.
-  const previous = await prisma.partDxf.findUnique({ where: { takeoffPartId } });
-  if (previous?.filePath) {
+  const previous = part.dxfFilePath;
+  if (previous) {
     try {
-      await del(previous.filePath);
+      await del(previous);
     } catch {
       // ignore — old blob may already be gone
     }
   }
 
-  const dxf = await prisma.partDxf.upsert({
-    where: { takeoffPartId },
-    create: {
-      takeoffPartId,
-      fileName: file.name,
-      filePath: blob.url,
-      fileSize: file.size,
-      valid: result.valid,
-      errorMessage: result.errorMessage,
-      unitsDetected: result.unitsDetected,
-      areaSqm: result.areaSqm,
-      bboxWidthMm: result.bboxWidthMm,
-      bboxHeightMm: result.bboxHeightMm,
-      outerContourCount: result.outerContourCount,
-      holeCount: result.holeCount,
-      unitsWarning: result.unitsWarning,
-      geometryJson: toJsonInput(result.geometry),
-      uploadedById: userId,
-    },
-    update: {
-      fileName: file.name,
-      filePath: blob.url,
-      fileSize: file.size,
-      valid: result.valid,
-      errorMessage: result.errorMessage,
-      unitsDetected: result.unitsDetected,
-      areaSqm: result.areaSqm,
-      bboxWidthMm: result.bboxWidthMm,
-      bboxHeightMm: result.bboxHeightMm,
-      outerContourCount: result.outerContourCount,
-      holeCount: result.holeCount,
-      unitsWarning: result.unitsWarning,
-      geometryJson: toJsonInput(result.geometry),
-      uploadedById: userId,
-      uploadedAt: new Date(),
+  const shape = result.valid ? detectShape(result.geometry?.outer) : null;
+  const updated = await prisma.takeoffPart.update({
+    where: { id: takeoffPartId },
+    data: {
+      dxfFileName: file.name,
+      dxfFilePath: blob.url,
+      dxfFileSize: file.size,
+      dxfValid: result.valid,
+      dxfError: result.errorMessage,
+      dxfUnits: result.unitsDetected,
+      dxfUnitsWarning: result.unitsWarning,
+      dxfAreaSqm: result.areaSqm,
+      dxfBboxWidthMm: result.bboxWidthMm,
+      dxfBboxHeightMm: result.bboxHeightMm,
+      dxfOuterContours: result.outerContourCount,
+      dxfHoleCount: result.holeCount,
+      dxfGeometry: toJsonInput(result.geometry) ?? Prisma.DbNull,
+      dxfUploadedAt: new Date(),
+      shapeKind: shape?.kind ?? null,
+      shapeDims: toJsonInput(shape?.dims) ?? Prisma.DbNull,
     },
   });
+  const dxf = partDxfInfo(updated)!;
 
   await logActivity({
     userId,
     action: "CREATE",
     entity: "PART_DXF",
-    entityId: dxf.id,
+    entityId: part.id,
     detail: `${file.name} on part ${part.description}${result.valid ? "" : " (invalid)"}`,
   });
   await logPartEvents(userId, await projectOfPart(part.drawingId), [{
@@ -104,13 +92,20 @@ export async function saveAndParseDxf(takeoffPartId: string, file: File, userId:
 }
 
 export async function deleteDxf(takeoffPartId: string, userId: string) {
-  const existing = await prisma.partDxf.findUnique({ where: { takeoffPartId } });
-  if (!existing) return null;
-  await prisma.partDxf.delete({ where: { takeoffPartId } });
+  const existing = await prisma.takeoffPart.findUnique({ where: { id: takeoffPartId }, select: { dxfFilePath: true, dxfFileName: true, description: true, drawingId: true } });
+  if (!existing?.dxfFilePath) return null;
+  await prisma.takeoffPart.update({
+    where: { id: takeoffPartId },
+    data: {
+      dxfFileName: null, dxfFilePath: null, dxfFileSize: null, dxfValid: null, dxfError: null, dxfUnits: null, dxfUnitsWarning: null,
+      dxfAreaSqm: null, dxfBboxWidthMm: null, dxfBboxHeightMm: null, dxfOuterContours: null, dxfHoleCount: null,
+      dxfGeometry: Prisma.DbNull, dxfUploadedAt: null, shapeKind: null, shapeDims: Prisma.DbNull,
+    },
+  });
   // Best-effort cleanup — don't fail the request if the blob's already
   // gone (e.g. re-uploaded, or removed out of band).
   try {
-    await del(existing.filePath);
+    await del(existing.dxfFilePath);
   } catch {
     // ignore
   }
@@ -118,10 +113,9 @@ export async function deleteDxf(takeoffPartId: string, userId: string) {
     userId,
     action: "DELETE",
     entity: "PART_DXF",
-    entityId: existing.id,
-    detail: existing.fileName,
+    entityId: takeoffPartId,
+    detail: existing.dxfFileName ?? "",
   });
-  const owner = await prisma.takeoffPart.findUnique({ where: { id: takeoffPartId }, select: { description: true, drawingId: true } });
-  if (owner) await logPartEvents(userId, await projectOfPart(owner.drawingId), [{ partId: takeoffPartId, action: "UPDATE", detail: `"${owner.description}": DXF file removed: ${existing.fileName}` }]);
+  await logPartEvents(userId, await projectOfPart(existing.drawingId), [{ partId: takeoffPartId, action: "UPDATE", detail: `"${existing.description}": DXF file removed: ${existing.dxfFileName}` }]);
   return existing;
 }

@@ -2,7 +2,6 @@ export type PartType = "PLATE" | "HOT_ROLLED" | "CONE" | "PIPE" | "ACCESSORY";
 export type PartSide = "INTERNAL" | "EXTERNAL" | "BOTH";
 
 export interface PartDxfInfo {
-  id: string;
   fileName: string;
   filePath: string;
   valid: boolean;
@@ -48,6 +47,10 @@ export interface TakeoffPartRow {
   scrapKg: number | null;
   scrapPct: number | null;
   dxf: PartDxfInfo | null;
+  /** read from the DXF outline when it was uploaded; null when there is no (valid) DXF */
+  shapeKind: "CIRCLE" | "RECTANGLE" | "COMPLEX" | null;
+  /** CIRCLE {d}, RECTANGLE {w,h} (w = longer side), COMPLEX null — all in mm */
+  shapeDims: { d: number } | { w: number; h: number } | null;
 }
 
 export interface TakeoffDrawingRow {

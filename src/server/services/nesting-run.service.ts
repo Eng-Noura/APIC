@@ -45,15 +45,15 @@ export async function getPartGeometryForRun(
   const partIds = [...new Set(run.sheets.flatMap((s) => s.placements.map((p) => p.takeoffPartId)))];
   if (partIds.length === 0) return {};
 
-  const dxfRows = await prisma.partDxf.findMany({
-    where: { takeoffPartId: { in: partIds } },
-    select: { takeoffPartId: true, geometryJson: true },
+  const dxfRows = await prisma.takeoffPart.findMany({
+    where: { id: { in: partIds } },
+    select: { id: true, dxfGeometry: true },
   });
 
   const out: Record<string, StoredGeometry> = {};
   for (const row of dxfRows) {
-    if (isStoredGeometry(row.geometryJson)) {
-      out[row.takeoffPartId] = row.geometryJson;
+    if (isStoredGeometry(row.dxfGeometry)) {
+      out[row.id] = row.dxfGeometry;
     }
   }
   return out;
@@ -71,7 +71,7 @@ export async function deleteNestingRun(id: string, userId: string) {
   return run;
 }
 
-// Shape of PartDxf.geometryJson as written by dxf.service.ts / dxf.ts.
+// Shape of TakeoffPart.dxfGeometry as written by dxf.service.ts / dxf.ts.
 export interface StoredGeometry {
   outer: Point[];
   holes: Point[][];

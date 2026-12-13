@@ -10,7 +10,7 @@
 
 import { prisma } from "@/server/db/client";
 import { diffSnapshots, planApply, undoLabel, type Change, type Rec, type Snap } from "@/server/calc/part-undo";
-import { dxfData, reviveRow } from "./part-trash.service";
+import { reviveRow } from "./part-trash.service";
 import { logPartEvents } from "./activity-log.service";
 
 export { undoLabel };
@@ -24,14 +24,13 @@ export class UndoError extends Error {
 
 const json = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
-/** The parts (with their DXF records) as plain JSON; ids that do not exist are simply absent. */
+/** The parts as plain JSON; ids that do not exist are simply absent. */
 export async function snapshotParts(ids: string[]): Promise<Map<string, Snap>> {
   const out = new Map<string, Snap>();
   if (!ids.length) return out;
-  const rows = await prisma.takeoffPart.findMany({ where: { id: { in: ids } }, include: { dxf: true } });
+  const rows = await prisma.takeoffPart.findMany({ where: { id: { in: ids } } });
   for (const r of rows) {
-    const { dxf, ...row } = r;
-    out.set(r.id, json({ row: row as Rec, dxf: (dxf as Rec | null) ?? null }));
+    out.set(r.id, json({ row: r as Rec }));
   }
   return out;
 }
@@ -132,8 +131,6 @@ export async function applyUndoRedo(userId: string, projectId: string, direction
       } else {
         await tx.takeoffPart.update({ where: { id: o.id }, data: scalars as never });
       }
-      await tx.partDxf.deleteMany({ where: { takeoffPartId: o.id } });
-      if (o.snap.dxf) await tx.partDxf.create({ data: dxfData(o.snap.dxf, o.id) as never });
     }
     await tx.takeoffUndo.update({ where: { id: entry.id }, data: { state: direction === "undo" ? "undone" : "done" } });
   });
