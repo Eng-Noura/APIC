@@ -7,10 +7,18 @@ import { evalFormula } from "@/server/calc/formula";
 import { takeoffPartSchema } from "@/server/validators/takeoff";
 import { buildSectionLibrary, findSection } from "@/server/calc/steel-sections";
 
-const TEMPLATE = path.resolve(__dirname, "../../../public/templates/SteelFlow_Part_List_Template.xlsx");
+// The template people download is EMPTY. The tests that need real rows read this copy of it, which still has the example rows.
+const TEMPLATE = path.resolve(__dirname, "__fixtures__/SteelFlow_Part_List_Example.xlsx");
+const SHIPPED = path.resolve(__dirname, "../../../public/templates/SteelFlow_Part_List_Template.xlsx");
 const near = (a: number, b: number, tol = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(tol);
 
 describe("the shipped template", () => {
+  it("is empty: all three sheets are there, with no part in them", async () => {
+    const res = parseExcelParts(await readExcelSheets(new Uint8Array(readFileSync(SHIPPED))));
+    expect(res.sheetsRead).toEqual(["2D Parts", "1D Parts", "Accessories"]);
+    expect(res.rows).toHaveLength(0);
+  });
+
   it("reads every example row, each one valid for the parts API", async () => {
     const buf = readFileSync(TEMPLATE);
     const sheets = await readExcelSheets(new Uint8Array(buf));
