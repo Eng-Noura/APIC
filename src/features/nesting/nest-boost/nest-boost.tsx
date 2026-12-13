@@ -1822,18 +1822,19 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
    * the project that has a valid DXF.
    */
   const importFromProject = React.useCallback(
-    async (onlyIds?: string[]) => {
+    async (onlyIds?: string[], auto = false) => {
       if (!projectId) {
-        toast.error("Select a project first");
+        if (!auto) toast.error("Select a project first");
         return;
       }
-      setImporting(true);
+      // auto = the Part List's new plates come in by themselves: nothing is asked, replaced or announced unless something was added
+      if (!auto) setImporting(true);
       try {
-        const res = await fetch(`/api/takeoff/drawings?projectId=${projectId}`);
+        const res = await fetch(`/api/takeoff/drawings?projectId=${projectId}`, { cache: "no-store" });
         if (!res.ok) throw new Error("Failed to load the parts list");
         const drawings: TakeoffDrawingRow[] = await res.json();
         const wanted = onlyIds ? new Set(onlyIds) : null;
-        const mode = await importMode.ask(groupsRef.current.length);
+        const mode = auto ? "add" : await importMode.ask(groupsRef.current.length);
         if (mode === null) return;
         const replace = mode === "replace";
         // on "replace" the new list is built on the side and only swapped in when something was actually imported
@@ -1858,6 +1859,8 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
               continue;
             }
             if (seen.has(part.id)) { skipped.push(`${label}: already imported`); continue; }
+            // a plate that was made FROM this nest is already in it
+            if (part.nestKind === "2D" && part.nestPartId !== null) { skipped.push(`${label}: it came from this nest`); continue; }
             if (part.qty <= 0) { skipped.push(`${label}: qty is 0`); continue; }
             // A plain Length x Width plate with no DXF is nested straight from its size (mm, scale 1).
             const rect = !part.dxf?.valid ? plainRectangleMm(part) : null;
@@ -1880,6 +1883,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
               th: part.thicknessMm ?? 0,
               material: part.material ?? "",
               qty: part.qty,
+              partId: part.id, // links the row to its Part List part: name, thickness, material and quantity stay one thing
             });
             gs = added.groups;
             seen.add(part.id);
@@ -1896,13 +1900,17 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
         }
         if (ok || !replace) setG(gs);
         if (ok) clearResults();
+        if (auto) {
+          if (ok) toast.success(`${ok} plate(s) added from the Part List`, { description: "The nesting result was cleared — run the nest again." });
+          return;
+        }
         setMsg((text + (skipped.length ? `\nSkipped:\n${skipped.join("\n")}` : "")).trim() || "Nothing to import.");
         if (ok) toast.success(`Imported ${ok} part(s) from Part List`);
         else toast.warning("No parts were imported");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Import failed");
+        if (!auto) toast.error(err instanceof Error ? err.message : "Import failed");
       } finally {
-        setImporting(false);
+        if (!auto) setImporting(false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1916,6 +1924,29 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     clearNestingQueue();
     importFromProject(ids);
   }, [nestingQueue, projectId, clearNestingQueue, importFromProject]);
+
+  // Part List -> 2D nest, automatic: every plate of the Part List that can be nested (a valid DXF, or a plain Length x Width
+  // rectangle — the DXF is only needed for complex shapes) comes in by itself. Waits for the saved nest to be loaded first, so
+  // nothing is added twice; runs when this tab becomes visible, when the browser tab returns, and every 15 s.
+  const autoAddBusy = React.useRef(false);
+  const autoAddAt = React.useRef(0);
+  const autoAddRef = React.useRef<(force?: boolean) => void>(() => {});
+  React.useEffect(() => { autoAddRef.current = (force = false) => {
+    if (!active || !projectId || autoAddBusy.current || !autosaveRef.current?.isLoaded() || document.visibilityState !== "visible") return;
+    if (!force && Date.now() - autoAddAt.current < 15000) return;
+    autoAddBusy.current = true;
+    autoAddAt.current = Date.now();
+    void importFromProject(undefined, true).finally(() => { autoAddBusy.current = false; });
+  }; });
+  React.useEffect(() => {
+    if (!active) return;
+    const tick = () => autoAddRef.current(false);
+    const onBack = () => autoAddRef.current(true);
+    const id = setInterval(tick, 3000);
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); };
+  }, [active, projectId]);
 
   const updateGroup = (id: number, patch: Partial<Group>) => {
     // a segmented original passes quantity / thickness / material on to its pieces; a piece follows its original
@@ -2532,6 +2563,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
   const autosave = useNestingAutosave({
     kind: "2D",
     workspaceId,
+    active,
     consumeFresh,
     capture: () =>
       encodeSnapshot({
@@ -2580,6 +2612,8 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
     deps: [groups, result, resS, cfg, units, savedNests, activeNestId, version],
   });
   // who else has this nest open (and is editing it right now)
+  const autosaveRef = React.useRef(autosave);
+  React.useEffect(() => { autosaveRef.current = autosave; });
   const presence = useNestPresence(workspaceId, "2D", active, autosave.lastEditAt);
 
   function exportDxf() {

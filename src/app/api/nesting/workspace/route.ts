@@ -62,8 +62,12 @@ export async function PUT(req: NextRequest) {
   let effects = { deleted: 0, blocked: 0, updated: 0 };
   try {
     effects = await applyNestSideEffects({ projectId: projectId!, kind, userId, data, removedIds, previousData: previous?.dataJson });
-    const { autoSyncAfterBoqChange } = await import("@/server/services/nest-sync.service");
-    await autoSyncAfterBoqChange(projectId!, userId);
+    // Nest -> Part List, additions: a part / piece that is new in this nest becomes a Part List part right here, on the server,
+    // so the Part List only has to read — no "take parts" button and no browser-side import.
+    const sync = await import("@/server/services/nest-sync.service");
+    if (kind === "2D") await sync.importMissingNestParts(projectId!, userId);
+    else await (await import("@/server/services/nest-1d-import.service")).importMissingNestPieces(projectId!, userId);
+    await sync.autoSyncAfterBoqChange(projectId!, userId);
   } catch (e) {
     console.error("[nesting/workspace] carrying the nest changes into the Part List failed", e); // the save itself succeeded
   }

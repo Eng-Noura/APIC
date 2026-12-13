@@ -32,6 +32,11 @@ interface Options {
   busy?: () => boolean;
   /** Everything whose change should trigger a save (fixed length). */
   deps: React.DependencyList;
+  /**
+   * False while this workspace is hidden (e.g. 1D is open and this is the 2D one). Every time it turns true again — and every time
+   * the browser tab comes back — the saved nest is checked and, if the Part List (or another tab) changed it, reloaded in place.
+   */
+  active?: boolean;
 }
 
 const DEBOUNCE_MS = 1500;
@@ -195,20 +200,36 @@ export function useNestingAutosave(opts: Options) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, save, ...deps]);
 
-  // While nothing is pending, notice (every 15 s) that the project's nest changed on the server and load it.
-  React.useEffect(() => {
+  // Notice that the project's nest changed on the server (the Part List edited / added / removed a part, another tab saved) and
+  // load it in place — no page reload. Asks for the version only (cheap); nothing is touched while the person has unsaved edits.
+  const isActive = opts.active !== false;
+  const checkServer = React.useCallback(async () => {
     if (!projectId || projectId.startsWith("h:")) return;
-    const id = setInterval(async () => {
-      if (loadedFor.current !== projectId || dirty.current || latest.current.busy?.() || version.current === null) return;
-      try {
-        const r = await fetch(`/api/nesting/workspace?${scopeQuery(projectId)}&kind=${kind}&versionOnly=1`);
-        if (!r.ok) return;
-        const { version: v } = (await r.json()) as { version: number | null };
-        if (v !== null && version.current !== null && v > version.current && !dirty.current) await reload(projectId);
-      } catch { /* the next tick tries again */ }
-    }, 15000);
-    return () => clearInterval(id);
+    if (loadedFor.current !== projectId || dirty.current || latest.current.busy?.() || version.current === null) return;
+    try {
+      const r = await fetch(`/api/nesting/workspace?${scopeQuery(projectId)}&kind=${kind}&versionOnly=1`, { cache: "no-store" });
+      if (!r.ok) return;
+      const { version: v } = (await r.json()) as { version: number | null };
+      if (v !== null && version.current !== null && v !== version.current && !dirty.current) await reload(projectId);
+    } catch { /* the next check tries again */ }
   }, [projectId, kind, reload]);
+
+  // 1) the moment this workspace becomes the visible one (2D <-> 1D switch)
+  React.useEffect(() => { if (isActive) void checkServer(); }, [isActive, checkServer]);
+  // 2) the moment the browser tab / window comes back
+  React.useEffect(() => {
+    if (!isActive) return;
+    const onVisible = () => { if (document.visibilityState === "visible") void checkServer(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => { document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
+  }, [isActive, checkServer]);
+  // 3) while it stays open: every 8 s
+  React.useEffect(() => {
+    if (!isActive || !projectId || projectId.startsWith("h:")) return;
+    const id = setInterval(() => { if (document.visibilityState === "visible") void checkServer(); }, 8000);
+    return () => clearInterval(id);
+  }, [isActive, projectId, checkServer]);
 
   // Leaving the page / closing the tab: save what is pending.
   React.useEffect(() => {
@@ -227,7 +248,10 @@ export function useNestingAutosave(opts: Options) {
   }, []);
   const dismissConflict = React.useCallback(() => { mine.current = null; setConflict(null); }, []);
 
-  return { state: projectId ? state : ("idle" as AutosaveState), savedAt, conflict, keepMine, dismissConflict, lastEditAt };
+  /** True once this project's saved nest has been read and put into the tool (anything added automatically must wait for it). */
+  const isLoaded = React.useCallback(() => !!projectId && loadedFor.current === projectId && !projectId.startsWith("h:"), [projectId]);
+
+  return { state: projectId ? state : ("idle" as AutosaveState), savedAt, conflict, keepMine, dismissConflict, lastEditAt, isLoaded };
 }
 
 export function AutosaveBadge({ state, savedAt, projectLabel, conflict, onKeepMine, onDismiss }: {
@@ -261,7 +285,7 @@ export function AutosaveBadge({ state, savedAt, projectLabel, conflict, onKeepMi
       {state === "saving" || state === "loading" ? (
         <><Loader2 className="h-3.5 w-3.5 animate-spin" /> {state === "loading" ? "Loading saved nest…" : "Saving…"}</>
       ) : state === "reloaded" ? (
-        <><CheckCircle2 className="h-3.5 w-3.5 text-amber-600" /> Updated from the BOQ — the nest was reloaded</>
+        <><CheckCircle2 className="h-3.5 w-3.5 text-amber-600" /> Updated from the Part List — the nest was reloaded</>
       ) : state === "error" ? (
         <><CloudOff className="h-3.5 w-3.5 text-destructive" /> Auto-save failed — keep this page open and try changing something again</>
       ) : (

@@ -32,6 +32,8 @@ export interface Group {
   sn: number;
   /** For auto-paired triangles: id of the single-triangle group it came from. */
   cid?: number;
+  /** Set when the row was sent from the Part List: the id of that Part List part (one part = one thing, see server/calc/nest-link.ts). */
+  partId?: string;
   name: string;
   qty: number;
   /** Plate thickness in mm (0 = unknown). */
@@ -730,7 +732,7 @@ export function addFileParts(
   scale: number,
   counters: Counters,
   /** Override the thickness / material / per-contour quantity (used when importing from Part List). */
-  opts: { th?: number; material?: string; qty?: number; labels?: DxfLabel[] } = {},
+  opts: { th?: number; material?: string; qty?: number; labels?: DxfLabel[]; partId?: string } = {},
 ): { groups: Group[]; count: number; labelled: number } {
   const fileTh = opts.th && opts.th > 0 ? opts.th : thicknessFromName(name);
   const material = (opts.material ?? "").trim();
@@ -747,6 +749,7 @@ export function addFileParts(
     const m = out.find(
       (g) =>
         !g.seg &&
+        g.partId === opts.partId && // a part of the Part List keeps its own row (its quantity belongs to that part)
         sameGroupName(g.name, name) &&
         g.th === th &&
         g.material === material &&
@@ -756,7 +759,7 @@ export function addFileParts(
         Math.abs(Math.max(g.w, g.h) - Math.max(p.w, p.h)) < 0.3,
     );
     if (m) out[out.indexOf(m)] = { ...m, qty: m.qty + add };
-    else out.push({ ...p, id: counters.id++, sn: ++counters.sn, name, qty: add, th, material });
+    else out.push({ ...p, id: counters.id++, sn: ++counters.sn, name, qty: add, th, material, ...(opts.partId ? { partId: opts.partId } : {}) });
   }
   return { groups: out, count: parts.length, labelled };
 }

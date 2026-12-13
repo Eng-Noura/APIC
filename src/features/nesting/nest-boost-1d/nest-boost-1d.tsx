@@ -394,6 +394,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   const autosave = useNestingAutosave({
     kind: "1D",
     workspaceId,
+    active,
     consumeFresh,
     capture: () => ({
       v: 1, pieces: piecesRef.current, sources: sourcesRef.current, cfg, result, resS,
@@ -431,6 +432,8 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     deps: [pieces, sources, cfg, result, resS],
   });
   // who else has this nest open (and is editing it right now)
+  const autosaveRef = React.useRef(autosave);
+  React.useEffect(() => { autosaveRef.current = autosave; });
   const presence = useNestPresence(workspaceId, "1D", active, autosave.lastEditAt);
 
   async function handleCsv(files: File[]) {
@@ -464,18 +467,19 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
    * from Part List. `onlyIds` = parts sent one by one; omitted = all.
    */
   const importFromProject = React.useCallback(
-    async (onlyIds?: string[]) => {
+    async (onlyIds?: string[], auto = false) => {
       if (!projectId) {
-        toast.error("Select a project first");
+        if (!auto) toast.error("Select a project first");
         return;
       }
-      setImporting(true);
+      // auto = the Part List's new bars / pipes come in by themselves: nothing is asked, replaced or announced unless something was added
+      if (!auto) setImporting(true);
       try {
-        const res = await fetch(`/api/takeoff/drawings?projectId=${projectId}`);
+        const res = await fetch(`/api/takeoff/drawings?projectId=${projectId}`, { cache: "no-store" });
         if (!res.ok) throw new Error("Failed to load the parts list");
         const drawings: TakeoffDrawingRow[] = await res.json();
         const wanted = onlyIds ? new Set(onlyIds) : null;
-        const mode = await importMode.ask(piecesRef.current.length);
+        const mode = auto ? "add" : await importMode.ask(piecesRef.current.length);
         if (mode === null) return;
         const replace = mode === "replace";
         // on "replace" the new list is built on the side and only swapped in when something was actually imported
@@ -513,13 +517,14 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
           setPieces(next);
           ensureSourcesFor(next);
           setResult(null);
-          toast.success(`Imported ${ok} part(s) from Part List`);
-        } else toast.warning("No parts were imported");
-        setImportMsg((done.join("\n") + (skipped.length ? `\nSkipped:\n${skipped.join("\n")}` : "")).trim() || "Nothing to import.");
+          if (auto) toast.success(`${ok} part(s) added from the Part List`, { description: "The cutting result was cleared — run the nest again." });
+          else toast.success(`Imported ${ok} part(s) from Part List`);
+        } else if (!auto) toast.warning("No parts were imported");
+        if (!auto) setImportMsg((done.join("\n") + (skipped.length ? `\nSkipped:\n${skipped.join("\n")}` : "")).trim() || "Nothing to import.");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Import failed");
+        if (!auto) toast.error(err instanceof Error ? err.message : "Import failed");
       } finally {
-        setImporting(false);
+        if (!auto) setImporting(false);
       }
     },
     [projectId, importMode.ask],
@@ -532,6 +537,29 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     clearNestingQueue1D();
     importFromProject(ids);
   }, [nestingQueue1D, projectId, clearNestingQueue1D, importFromProject]);
+
+  // Part List -> 1D nest, automatic: every bar / pipe / profile of the Part List that has a cut length comes in by itself. Waits for
+  // the saved nest to be loaded first, so nothing is added twice; runs when this tab becomes visible, when the browser tab
+  // returns, and every 15 s.
+  const autoAddBusy = React.useRef(false);
+  const autoAddAt = React.useRef(0);
+  const autoAddRef = React.useRef<(force?: boolean) => void>(() => {});
+  React.useEffect(() => { autoAddRef.current = (force = false) => {
+    if (!active || !projectId || autoAddBusy.current || !autosaveRef.current?.isLoaded() || document.visibilityState !== "visible") return;
+    if (!force && Date.now() - autoAddAt.current < 15000) return;
+    autoAddBusy.current = true;
+    autoAddAt.current = Date.now();
+    void importFromProject(undefined, true).finally(() => { autoAddBusy.current = false; });
+  }; });
+  React.useEffect(() => {
+    if (!active) return;
+    const tick = () => autoAddRef.current(false);
+    const onBack = () => autoAddRef.current(true);
+    const id = setInterval(tick, 3000);
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onBack); window.removeEventListener("focus", onBack); };
+  }, [active, projectId]);
 
   const updatePiece = (id: number, patch: Partial<Piece1D>) => {
     const next = piecesRef.current.map((p) => (p.id === id ? { ...p, ...patch } : p));

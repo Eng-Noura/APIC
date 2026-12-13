@@ -34,7 +34,7 @@ function loadRows(projectId: string, kind: NestKind) {
     where: {
       drawing: { projectId },
       // 2D: plates that came from the nest. 1D: pieces that came from the nest, and every profile / pipe that may have been sent to it
-      OR: kind === "2D" ? [{ nestKind: "2D", nestPartId: { not: null } }] : [{ nestKind: "1D", nestPartId: { not: null } }, { partType: { in: ["HOT_ROLLED", "PIPE"] } }],
+      OR: kind === "2D" ? [{ nestKind: "2D", nestPartId: { not: null } }, { partType: "PLATE" }] : [{ nestKind: "1D", nestPartId: { not: null } }, { partType: { in: ["HOT_ROLLED", "PIPE"] } }],
     },
     select: SELECT,
   });
@@ -82,7 +82,7 @@ export async function removePartsFromNests(projectId: string, userId: string, pa
   try {
     for (const kind of KINDS) {
       const ids = parts.filter((p) => p.nestKind === kind && p.nestPartId !== null).map((p) => p.nestPartId as number);
-      const partIds = kind === "1D" ? parts.map((p) => p.id) : [];
+      const partIds = parts.map((p) => p.id);
       if (!ids.length && !partIds.length) continue;
       await mutateWorkspace(projectId, kind, userId, (d) => {
         const r = removeRows(d, kind, ids, partIds);

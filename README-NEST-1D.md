@@ -43,3 +43,12 @@ are linked; parts from a history entry are not.
   Remove the piece from the nest to get rid of it.
 * No database migration: `nestKind` is a plain string.
 * API: `POST /api/takeoff/nest-1d-import` — `{ projectId }` (automatic) or `{ projectId, drawingId, items }` (picked pieces).
+
+
+## Update: one source, no buttons
+
+"Sync with nest", "Take parts from 2D Nesting" and "Take parts from 1D Nesting" were removed. The server does it:
+
+* a nest is saved -> `PUT /api/nesting/workspace` adds the new parts / pieces to the Part List, applies edits and deletions, syncs quantities;
+* the Part List is edited -> the change is written into the 2D / 1D nests (version-checked);
+* the Part List, 2D Nesting and 1D Nesting re-read their data when a tab opens or comes back, when 2D <-> 1D is switched, and every 8 s by version number - no page reload.

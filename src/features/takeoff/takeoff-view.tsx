@@ -1,12 +1,10 @@
 "use client";
 import * as React from "react";
-import { Plus, Trash2, History, Undo2, Redo2, Ruler, FolderKanban, PackagePlus, RefreshCw, FileSpreadsheet, FileText, ListTree, Target } from "lucide-react";
+import { Plus, Trash2, History, Undo2, Redo2, Ruler, FolderKanban, FileSpreadsheet, FileText, ListTree, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { DrawingForm } from "./drawing-form";
-import { NestingImportDialog } from "./nesting-import-dialog";
-import { Nesting1DImportDialog } from "./nesting-import-1d-dialog";
 import { PartsGrid } from "./parts-grid";
 import { BoqPanel } from "./boq-panel";
 import { DrawingsPanel } from "./drawings-panel";
@@ -20,7 +18,6 @@ import { sideAreas } from "./side-areas";
 import { buildExportModel, buildWorkbook, describeTabFilters, toCsv } from "./parts-export";
 import { TABS, TAB_IDS, tabOf, type TabId } from "./part-table-model";
 import { assemblyScope, dropStaleFilters, emptyFilters, filtersActive as hasActiveFilters, matchesFilters, type PartFilters } from "./part-filters";
-import { autoImportNestParts, autoImportNestPieces } from "./nest-auto-import";
 import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE } from "./parts-csv";
 import { useTakeoffProject } from "./project-context";
 import type { TakeoffDrawingRow } from "./types";
@@ -46,10 +43,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   const [rawFilters, setRawFilters] = React.useState<Record<TabId, PartFilters>>({ "2D": emptyFilters, "1D": emptyFilters, ACC: emptyFilters });
 
   const [drawingFormOpen, setDrawingFormOpen] = React.useState(false);
-  // "Take parts from 2D Nesting": `key` changes on every opening so the popup always starts fresh
-  const [nestImport, setNestImport] = React.useState({ open: false, key: 0 });
-  // same for "Take parts from 1D Nesting"
-  const [nestImport1D, setNestImport1D] = React.useState({ open: false, key: 0 });
   const [deletingDrawing, setDeletingDrawing] = React.useState<TakeoffDrawingRow | null>(null);
   const [trashOpen, setTrashOpen] = React.useState(false);
   const [activityOpen, setActivityOpen] = React.useState(false);
@@ -86,104 +79,46 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   const reloadAfterUndo = React.useCallback(() => { if (projectId) void loadDrawings(projectId); }, [projectId, loadDrawings]);
   const history = useUndoRedo(projectId ?? null, canCreate, reloadAfterUndo, drawings);
 
-  // Automatic: opening the Part List (coming back to this browser tab, or the nest being saved from another tab)
-  // brings in the parts of the 2D nest AND the 1D nest that are not in the list yet, and carries quantity changes
-  // between the nests and the BOQ. The "Sync with nest" button stays for a manual run.
-  const autoBusy = React.useRef(false);
-  // what the auto-import already told the person, so the same warning is not shown on every run
-  const warned = React.useRef<Set<string>>(new Set());
-  // version of each saved nest the last run saw: a cheap poll tells when one of them changed
+  // ONE source: the Part List, the 2D nest and the 1D nest all read the same parts on the server (a change in one is written
+  // into the others there — see nest-link.service / nest-sync.service). So this page only has to READ again whenever it could be
+  // out of date, without reloading the page: when it opens, when the browser tab comes back, and — cheaply, by version number —
+  // every 8 s, which notices a part added / edited / removed in the 2D or 1D nest tab.
   const seen = React.useRef<{ d2: number | null; d1: number | null }>({ d2: null, d1: null });
   const readVersions = React.useCallback(async (pid: string) => {
     const one = async (kind: "2D" | "1D") => {
-      const r = await fetch(`/api/nesting/workspace?kind=${kind}&projectId=${pid}&versionOnly=1`).catch(() => null);
+      const r = await fetch(`/api/nesting/workspace?kind=${kind}&projectId=${pid}&versionOnly=1`, { cache: "no-store" }).catch(() => null);
       return r?.ok ? (((await r.json().catch(() => null)) as { version?: number | null } | null)?.version ?? null) : null;
     };
     const [d2, d1] = await Promise.all([one("2D"), one("1D")]);
     return { d2, d1 };
   }, []);
 
-  const autoSync = React.useCallback(async (pid: string, first: boolean) => {
-    if (!pid || !canCreate || autoBusy.current) return;
-    autoBusy.current = true;
-    try {
-      // read the versions BEFORE importing: a save that lands during the run is noticed by the next poll
-      seen.current = await readVersions(pid);
-      const list = await loadDrawings(pid);
-      const r2 = await autoImportNestParts(pid, list);
-      if (r2.imported) toast.success(`${r2.imported} part(s) added from the 2D nest`);
-      if (r2.failed) toast.error(`${r2.failed} nest part(s) could not be added — use "Take parts from 2D Nesting" to see why`);
-      const r1 = await autoImportNestPieces(pid);
-      if (r1.imported) toast.success(`${r1.imported} part(s) added from the 1D nest`);
-      if (r1.failed) toast.error(`${r1.failed} 1D nest piece(s) could not be added — use "Take parts from 1D Nesting" to see why`);
-      const fresh = r1.warnings.filter((w) => !warned.current.has(w));
-      if (fresh.length) {
-        fresh.forEach((w) => warned.current.add(w));
-        toast.warning(`${fresh.length} piece(s) of the 1D nest were not added`, {
-          description: fresh.slice(0, 4).map((w) => `• ${w}`).join("\n") + (fresh.length > 4 ? `\n• … and ${fresh.length - 4} more — see "Take parts from 1D Nesting"` : ""),
-        });
-      }
-      const imported = r2.imported + r1.imported;
-      const res = await fetch("/api/takeoff/nest-sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: pid }) }).catch(() => null);
-      const r = res?.ok ? ((await res.json().catch(() => null)) as { hasNest: boolean; applied: number; pushed: number; summary: { conflict: number } } | null) : null;
-      if (r?.hasNest) {
-        if (r.applied) toast.success(`${r.applied} quantity change(s) taken from the nest`);
-        if (r.pushed) toast.success(`${r.pushed} quantity change(s) written into the nest`);
-        if (first && r.summary.conflict) toast.warning(`${r.summary.conflict} part(s) changed on both sides — press "Sync with nest" to see them`);
-      }
-      if (imported || r?.applied || r?.pushed) await loadDrawings(pid);
-    } finally {
-      autoBusy.current = false;
-    }
-  }, [canCreate, loadDrawings, readVersions]);
+  const refresh = React.useCallback(async (pid: string) => {
+    if (!pid) return;
+    seen.current = await readVersions(pid); // read BEFORE loading: a save that lands during the load is noticed by the next check
+    await loadDrawings(pid);
+  }, [loadDrawings, readVersions]);
 
   React.useEffect(() => {
     if (!projectId) return;
     seen.current = { d2: null, d1: null };
-    warned.current = new Set();
-    void (canCreate ? autoSync(projectId, true) : loadDrawings(projectId));
-    const onVisible = () => { if (document.visibilityState === "visible") void autoSync(projectId, false); };
+    void refresh(projectId);
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(projectId); };
     document.addEventListener("visibilitychange", onVisible);
-    // While this page stays open: every 20 s ask (cheaply, versions only) whether a nest was saved since the last run —
-    // a piece added to the 1D nest (or a part to the 2D nest) in another tab then comes in without reopening the page.
-    const poll = canCreate
-      ? setInterval(async () => {
-          if (document.visibilityState !== "visible" || autoBusy.current) return;
-          const now = await readVersions(projectId);
-          if (now.d2 !== seen.current.d2 || now.d1 !== seen.current.d1) void autoSync(projectId, false);
-        }, 20000)
-      : null;
+    window.addEventListener("focus", onVisible);
+    const poll = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      const now = await readVersions(projectId);
+      if (now.d2 !== seen.current.d2 || now.d1 !== seen.current.d1) void refresh(projectId);
+    }, 8000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
-      if (poll) clearInterval(poll);
+      window.removeEventListener("focus", onVisible);
+      clearInterval(poll);
     };
-  }, [projectId, canCreate, autoSync, loadDrawings, readVersions]);
+  }, [projectId, refresh, readVersions]);
 
   const selectedProject = projects.find((p) => p.id === projectId);
-
-  const [syncing, setSyncing] = React.useState(false);
-  // Pulls quantity changes made in the 2D nest into the BOQ; everything that needs a decision is listed, not guessed.
-  async function syncWithNest() {
-    setSyncing(true);
-    const res = await fetch("/api/takeoff/nest-sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }) }).catch(() => null);
-    setSyncing(false);
-    if (!res?.ok) { toast.error("Could not sync with the nest"); return; }
-    const r = (await res.json()) as { hasNest: boolean; applied: number; pushed: number; summary: { boq_changed: number; conflict: number; orphan: number; unlinked: number }; items: { status: string; label: string; reason?: string }[] };
-    if (!r.hasNest) { toast.info("This project has no saved nest yet (2D or 1D)"); return; }
-    if (r.applied || r.pushed) loadDrawings(projectId);
-    const issues = r.items.filter((i) => i.status === "conflict" || i.status === "orphan" || i.status === "boq_changed");
-    const lines = [
-      r.summary.conflict ? `${r.summary.conflict} conflict(s) need a decision` : "",
-      r.summary.boq_changed ? `${r.summary.boq_changed} changed in the BOQ but not yet in the nest` : "",
-      r.summary.orphan ? `${r.summary.orphan} no longer in the nest` : "",
-      r.summary.unlinked ? `${r.summary.unlinked} nest part(s) / piece(s) not in the BOQ yet` : "",
-    ].filter(Boolean);
-    const detail = [...lines, ...issues.slice(0, 4).map((i) => `• ${i.label}: ${i.reason ?? i.status}`)].join("\n");
-    const moved = [r.applied ? `${r.applied} quantity change(s) taken from the nest` : "", r.pushed ? `${r.pushed} written into the nest` : ""].filter(Boolean).join(" · ");
-    if (moved) toast.success(moved, { description: detail || undefined });
-    else if (lines.length) toast.warning("Nest and BOQ are not fully in step", { description: detail });
-    else toast.success("Nest and BOQ are in step");
-  }
 
   const [addingAcc, setAddingAcc] = React.useState(false);
   // Creates the ACCESSORIES section (bolts, nuts, washers...), the same kind of section as NESTING / NESTING-1D.
@@ -277,25 +212,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
   // the project-level buttons (unchanged: they work on the whole project, not on one table)
   const actions = canCreate ? (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" onClick={syncWithNest} disabled={!projectId || syncing} title="Bring quantity changes made in the 2D and 1D nests into this list and show what still differs">
-        <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} /> Sync with nest
-      </Button>
-      <Button
-        variant="outline"
-        onClick={() => setNestImport((n) => ({ open: true, key: n.key + 1 }))}
-        disabled={!projectId}
-        title="Turn the parts of a nest (this project's, or one from your history) into plates of this project"
-      >
-        <PackagePlus className="h-4 w-4" /> Take parts from 2D Nesting
-      </Button>
-      <Button
-        variant="outline"
-        onClick={() => setNestImport1D((n) => ({ open: true, key: n.key + 1 }))}
-        disabled={!projectId}
-        title="Turn the pieces of a 1D nest (this project's, or one from your history) into profile / pipe parts of this project"
-      >
-        <PackagePlus className="h-4 w-4" /> Take parts from 1D Nesting
-      </Button>
       <Button variant="outline" size="icon" onClick={history.undo} disabled={!history.peek.undo || history.working} aria-label="Undo"
         title={history.peek.undo ? `Undo: ${history.peek.undo.label} (Ctrl+Z)` : "Nothing to undo"}>
         <Undo2 className="h-4 w-4" />
@@ -428,28 +344,6 @@ export function TakeoffView({ canCreate: mayCreate, canDelete: mayDelete }: { ca
         <div id="part-list-groupings" className="scroll-mt-20">
           <GroupingsPanel projectId={projectId} data={groupings} canCreate={canCreate} canDelete={canDelete} onChanged={() => { void loadGroupings(projectId); loadDrawings(projectId); }} />
         </div>
-      )}
-
-      {projectId && canCreate && (
-        <NestingImportDialog
-          key={nestImport.key}
-          open={nestImport.open}
-          onOpenChange={(v) => setNestImport((n) => ({ ...n, open: v }))}
-          projectId={projectId}
-          drawings={drawings}
-          onImported={() => loadDrawings(projectId)}
-        />
-      )}
-
-      {projectId && canCreate && (
-        <Nesting1DImportDialog
-          key={`1d-${nestImport1D.key}`}
-          open={nestImport1D.open}
-          onOpenChange={(v) => setNestImport1D((n) => ({ ...n, open: v }))}
-          projectId={projectId}
-          drawings={drawings}
-          onImported={() => loadDrawings(projectId)}
-        />
       )}
 
       {projectId && (

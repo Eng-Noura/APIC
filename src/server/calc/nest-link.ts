@@ -75,7 +75,7 @@ export function indexParts(parts: LinkedSpec[], kind: NestKind) {
   return {
     /** the part a row stands for, and whether the row came FROM the Part List (1D partId) or the part came from the nest */
     find(row: Row): { part: LinkedSpec; fromPartList: boolean } | null {
-      if (kind === "1D" && typeof row.partId === "string" && row.partId) {
+      if (typeof row.partId === "string" && row.partId) { // 2D rows and 1D pieces that were sent from the Part List
         const p = byPartId.get(row.partId);
         return p ? { part: p, fromPartList: true } : null;
       }
@@ -98,6 +98,7 @@ function expected(row: Row, part: LinkedSpec, fromPartList: boolean, kind: NestK
     if ((part.partType === "HOT_ROLLED" || part.partType === "PIPE") && isNum(g.length) && g.length > 0) out.length = Math.round(g.length * 1e6) / 1e3;
     if (fromPartList) out.qty = part.qty;
   }
+  if (kind === "2D" && fromPartList && !row.seg) out.qty = part.qty; // a segmented original passes its quantity to its pieces: left alone
   return out;
 }
 
@@ -181,7 +182,7 @@ export function removeRows(data: unknown, kind: NestKind, ids: number[], partIds
   const drop = new Set(ids);
   const dropParts = new Set(partIds);
   // 1D pieces sent from the Part List are found by the part's id, the others by their nest id
-  if (kind === "1D" && dropParts.size) for (const row of rows as Row[]) if (row && typeof row.partId === "string" && dropParts.has(row.partId) && isNum(row.id)) drop.add(row.id);
+  if (dropParts.size) for (const row of rows as Row[]) if (row && typeof row.partId === "string" && dropParts.has(row.partId) && isNum(row.id) && !isDerived(row, kind)) drop.add(row.id);
   const removed: number[] = [];
   const next = (rows as Row[]).filter((row) => {
     if (!row || typeof row !== "object") return true;
@@ -202,9 +203,9 @@ export function removeRows(data: unknown, kind: NestKind, ids: number[], partIds
 /** The Part List parts that the given nest rows were sent from (1D `partId`), read from the snapshot as it was BEFORE they were removed. */
 export function partIdsOfRows(data: unknown, kind: NestKind, ids: number[]): string[] {
   const rows = (data as Record<string, unknown> | null)?.[keyOf(kind)];
-  if (kind !== "1D" || !Array.isArray(rows)) return [];
+  if (!Array.isArray(rows)) return [];
   const want = new Set(ids);
-  return (rows as Row[]).flatMap((r) => (r && isNum(r.id) && want.has(r.id) && typeof r.partId === "string" && r.partId ? [r.partId] : []));
+  return (rows as Row[]).flatMap((r) => (r && isNum(r.id) && want.has(r.id) && !isDerived(r, kind) && typeof r.partId === "string" && r.partId ? [r.partId] : []));
 }
 
 /** Delete side (nest -> Part List): the nest tool lists what the person removed in `removedIds`; this takes them out of the snapshot. */

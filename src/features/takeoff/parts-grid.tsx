@@ -16,12 +16,13 @@ import { ActivityDialog } from "./activity-dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { toast } from "sonner";
 import { PART_LIST_FILE_ACCEPT, partListFileKind } from "./part-list-file";
+import { EXCEL_TEMPLATE_URL } from "./excel-import-dialog";
 import { PartForm } from "./part-form";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
 import { ExcelImportDialog } from "./excel-import-dialog";
 import { GroupSelectedDialog, type GroupKind } from "./group-selected-dialog";
-import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE } from "./parts-csv";
+import { ACCESSORIES_DRAWING, ACCESSORIES_DRAWING_TITLE, BLANK_CSV_TEMPLATE } from "./parts-csv";
 import { SCOPE_KINDS, type ImportPlan, type ImportScope, type PartKind } from "./import-scope";
 import { PartTable } from "./part-table";
 import { PartTableToolbar } from "./part-table-toolbar";
@@ -168,6 +169,12 @@ export function PartsGrid({
   const [importOpen, setImportOpen] = React.useState<"dxf" | "csv" | "excel" | null>(null);
   // "Part List — Excel or CSV": one file picker, the file type decides which reader opens
   const partListInput = React.useRef<HTMLInputElement | null>(null);
+  const downloadCsvTemplate = () => {
+    const url = URL.createObjectURL(new Blob([BLANK_CSV_TEMPLATE], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "part-list-template.csv"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
   const [pendingFile, setPendingFile] = React.useState<File | null>(null);
   const takePartListFile = (f: File) => {
     const kind = partListFileKind(f.name);
@@ -480,6 +487,12 @@ export function PartsGrid({
                         <span className="text-xs text-muted-foreground">The same Part List: the .xlsx template or a .csv</span>
                       </span>
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>Templates</DropdownMenuLabel>
+                    <DropdownMenuItem asChild>
+                      <a href={EXCEL_TEMPLATE_URL} download="SteelFlow_Part_List_Template.xlsx"><Download className="h-3.5 w-3.5" /> Download Part List template (Excel)</a>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={downloadCsvTemplate}><Download className="h-3.5 w-3.5" /> Download Part List template (CSV)</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <DrawingMenu label="Add Part" variant="default" icon={<Plus className="h-4 w-4" />} drawings={drawingList} onPick={openAdd} />
