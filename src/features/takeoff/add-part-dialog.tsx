@@ -1,7 +1,7 @@
 "use client";
 // The one way to add a part to the Part List: the same "Add part by dimensions" dialog the 2D nest uses (pick a shape, type its
 // size in mm, see it drawn), plus every field the old "Add Item" form had (Item No., Side, Paint, Pos. no., Remark, the area
-// formula, cut-outs and the equation preview). The same window also edits a part. 1D (section / pipe) and Accessories use the same window with their own fields.
+// formula, cut-outs and the equation preview). The Item No. is automatic (next free number; an edited part keeps its own). The same window also edits a part. 1D (section / pipe) and Accessories use the same window with their own fields.
 import * as React from "react";
 import { Circle as CircleIcon, Loader2, Lock, Pencil, Plus, Sigma, Square, Triangle as TriangleIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -465,10 +465,8 @@ export function AddPartDialog({
                 <Input type="number" min={1} step={1} value={f.qty} disabled={!!editing?.groupId} onChange={(e) => set("qty", e.target.value)} />
                 {editing?.groupId && <span className="text-[11px]">From the assembly: {editing.qtyPerAssembly} per assembly</span>}
               </Field>
-              {tab !== "2D" && <Field label="Item No."><Input type="number" value={f.itemNo} onChange={(e) => set("itemNo", e.target.value)} /></Field>}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {tab === "2D" && <Field label="Item No."><Input type="number" value={f.itemNo} onChange={(e) => set("itemNo", e.target.value)} /></Field>}
+            <div className="grid grid-cols-2 gap-2">
               <Field label="Side">
                 <Select value={f.side} onValueChange={(v) => set("side", v as PartSide)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
