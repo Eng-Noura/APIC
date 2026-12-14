@@ -16,6 +16,7 @@ import {
   type ScrapRowInput,
 } from "@/server/calc/scrap-management";
 import { ApplyToSourcesDialog } from "./apply-dialog";
+import { CombinedReportButton } from "@/features/nesting/combined-report-button";
 import { DEFAULT_SCRAP_DEFAULTS, loadScrapState, saveScrapState, type ScrapRowEdit } from "./storage";
 
 type SourceGroup = ScrapSource;
@@ -402,6 +403,9 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
           </table>
         </div>
       </div>
+
+      {/* The project's Excel report (Part List, raw material, scrap & cost, nested plates and bars) */}
+      <CombinedReportButton saved />
     </div>
   );
 }
