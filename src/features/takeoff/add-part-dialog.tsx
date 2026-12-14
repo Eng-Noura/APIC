@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { buildDefaultAreaFormula, computeTakeoffPart, explainTakeoffPart } from "@/server/calc/takeoff";
+import { loopsToDxf } from "@/server/calc/dxf-out";
 import { buildManualShape, manualPartName, type ManualShape } from "@/features/nesting/nest-boost/engine";
 import { shapeToPart, type ShapeName } from "./parts-excel";
 import { useSteelSections } from "./use-steel-sections";
@@ -267,8 +268,23 @@ export function AddPartDialog({
         areaFormula: noSheet ? null : (formulaOverride?.trim() || built.body.areaFormula),
       }),
     }).catch(() => null);
+    if (!res?.ok) { setBusy(false); toast.error(editing ? "Failed to update the part" : "Failed to add the part"); return; }
+    // Shapes drawn from sizes (arc, cone, triangle, ...) are stored with their outline as a DXF, so "Send to Nesting" can nest them.
+    // A plain rectangle needs none (it is nested from its size).
+    let dxfFailed = false;
+    if (tab === "2D" && f.shape !== "Rectangle" && f.shape !== "Custom" && geo && !("error" in geo) && geo.outer.length >= 3) {
+      try {
+        const saved = editing ? { id: editing.id } : ((await res.json()) as { id?: string });
+        if (!saved.id) throw new Error("no id");
+        const fileName = `${description.replace(/[\\/:*?"<>|]+/g, "-")}.dxf`;
+        const fd = new FormData();
+        fd.append("file", new File([loopsToDxf(geo.outer, geo.holes)], fileName, { type: "application/dxf" }));
+        const up = await fetch(`/api/takeoff/parts/${saved.id}/dxf`, { method: "POST", body: fd });
+        if (!up.ok) dxfFailed = true;
+      } catch { dxfFailed = true; }
+    }
     setBusy(false);
-    if (!res?.ok) { toast.error(editing ? "Failed to update the part" : "Failed to add the part"); return; }
+    if (dxfFailed) toast.warning("The part was saved, but its outline (DXF) could not be attached — it cannot be sent to Nesting until a DXF is added.");
     toast.success(editing ? `Part updated — ${description}` : `Part added — ${description}`);
     onSaved();
     if (keepOpen) {

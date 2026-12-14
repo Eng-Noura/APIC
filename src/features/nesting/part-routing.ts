@@ -11,7 +11,8 @@ export type NestKind = "1D" | "2D" | "NONE";
 /** Accessories are bought-out items: they are never nested ("NONE"). */
 export function nestKindOf(partType: string): NestKind {
   if (partType === "ACCESSORY") return "NONE";
-  return partType === "PLATE" ? "2D" : "1D";
+  // a cone is cut from sheet (its flat pattern is a plate outline), so it nests in 2D like a plate
+  return partType === "PLATE" || partType === "CONE" ? "2D" : "1D";
 }
 
 export interface Piece1DInput {
@@ -84,6 +85,6 @@ export function plainRectangleMm(part: { partType: string; geometry: Record<stri
 /** True when the part can be sent to a nesting tool: a plate with a valid DXF or a plain rectangle, or a part with a bar length. */
 export function isNestable(part: TakeoffPartRow): boolean {
   if (part.qty <= 0) return false;
-  if (part.partType === "PLATE") return !!part.dxf?.valid || !!plainRectangleMm(part);
+  if (part.partType === "PLATE" || part.partType === "CONE") return !!part.dxf?.valid || !!plainRectangleMm(part);
   return !("error" in partTo1DPiece(part));
 }
