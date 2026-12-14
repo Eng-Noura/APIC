@@ -14,6 +14,7 @@ import { nestKindOf, partTo1DPiece } from "../part-routing";
 import { pieceColor, renderBarPng } from "../report/draw-1d";
 import { register1D } from "../report/report-store";
 import type { Report1DInput } from "../report/report-1d";
+import { OptimizeProgress } from "../nest-boost/optimize-progress";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,7 @@ import {
   parseSourceLengths,
   PART_TYPES_1D,
   resizeBar,
-  runOptimize1D,
+  runOptimize1DAsync,
   splitLongLength,
   type Bar,
   type Counters1D,
@@ -280,6 +281,10 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   const [result, setResult] = React.useState<Result1D | null>(null);
   const [resS, setResS] = React.useState<Settings1D | null>(null);
   const [status, setStatus] = React.useState("");
+  const [running, setRunning] = React.useState(false); // an optimisation is in progress (the pop-up)
+  const [progress, setProgress] = React.useState(0); // 0..1 of that run
+  const [runInfo, setRunInfo] = React.useState(""); // what the run is doing now
+  const stopRef = React.useRef(false);
   const [confirmReset, setConfirmReset] = React.useState(false);
   // Layout only: which tab of the left rail / of the lower panel is open (every tab stays mounted)
   const [railTab, setRailTab] = React.useState<"import" | "settings">("import");
@@ -634,7 +639,8 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     setConfirmReset(false);
   };
 
-  const start = () => {
+  const start = async () => {
+    if (running) return;
     const S: Settings1D = {
       kerf: Number(cfg.kerf) || 0,
       leftTrim: Number(cfg.leftTrim) || 0,
@@ -674,10 +680,34 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
       setStatus(`The stock lengths are far shorter than the parts (${totalSegs.toLocaleString()} pieces would be cut). Check the bar lengths in the Stock tab.`);
       return;
     }
-    const res = runOptimize1D(pieces, sources, S);
-    setResS(S);
-    setResult(res);
+    // The pop-up shows the real progress; a tiny nest finishes in a blink, so it stays up for at least MIN_MS
+    // (the bar fills over that time) instead of flashing and going away.
+    const MIN_MS = 700;
+    const t0 = performance.now();
+    stopRef.current = false;
     setStatus("");
+    setRunInfo("");
+    setProgress(0);
+    setRunning(true);
+    const tick = window.setInterval(() => setProgress((p) => Math.max(p, Math.min(0.97, (performance.now() - t0) / MIN_MS))), 50);
+    try {
+      await new Promise<void>((res) => setTimeout(res, 30)); // let the pop-up paint before the work starts
+      const res = await runOptimize1DAsync(pieces, sources, S, {
+        onProgress: (f) => setProgress((p) => Math.max(p, Math.min(0.99, f))),
+        onStatus: setRunInfo,
+        shouldStop: () => stopRef.current,
+      });
+      const wait = MIN_MS - (performance.now() - t0);
+      if (wait > 0 && !stopRef.current) await new Promise<void>((r) => setTimeout(r, wait));
+      setResS(S);
+      setResult(res);
+      setStatus("");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "The optimization failed.");
+    } finally {
+      window.clearInterval(tick);
+      setRunning(false);
+    }
   };
 
   function download(name: string, text: string, type: string) {
@@ -855,11 +885,12 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
               ]}
             />
             <div className="sticky bottom-0 z-10 space-y-2 rounded-b-xl border-t border-border bg-muted p-3">
-              <Button className="w-full" onClick={start} disabled={!pieces.length}>
+              <Button className="w-full" onClick={start} disabled={!pieces.length || running}>
                 <Ruler /> Optimize cutting
               </Button>
               {status && <p className="text-xs text-destructive" role="alert">{status}</p>}
             </div>
+            <OptimizeProgress open={running} fraction={progress} status={runInfo} title="Optimizing the cutting…" onStop={() => (stopRef.current = true)} />
           </div>
         </aside>
 
@@ -884,7 +915,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                 title={pieces.length ? "Ready to cut" : "No parts yet"}
                 actions={
                   pieces.length ? (
-                    <Button onClick={start}><Ruler /> Optimize cutting</Button>
+                    <Button onClick={start} disabled={running}><Ruler /> Optimize cutting</Button>
                   ) : (
                     <Button onClick={() => setRailTab("import")}><Upload /> Import parts</Button>
                   )

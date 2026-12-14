@@ -313,7 +313,49 @@ export function maxBarOfLot(sources: Source1D[], profile: string, material: stri
  * guaranteed-optimal.
  */
 export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Settings1D): Result1D {
+  const it = steps1D(pieces, sources, S, { stop: false });
+  for (let r = it.next(); ; r = it.next()) if (r.done) return r.value;
+}
+
+/** What the 1D optimiser tells the page while it works. */
+export interface Run1DHooks {
+  /** 0..1, only ever grows. */
+  onProgress?: (fraction: number) => void;
+  onStatus?: (text: string) => void;
+  /** True once the person pressed Stop: what is cut so far is kept, the rest is reported as not cut. */
+  shouldStop?: () => boolean;
+}
+
+/**
+ * Same result as runOptimize1D, but hands the browser back every ~30 ms so the page can paint a progress pop-up and react to Stop.
+ */
+export async function runOptimize1DAsync(pieces: Piece1D[], sources: Source1D[], S: Settings1D, hooks: Run1DHooks = {}): Promise<Result1D> {
+  const ctl = { stop: false };
+  const it = steps1D(pieces, sources, S, ctl);
+  let last = performance.now();
+  let frac = 0;
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) {
+      hooks.onProgress?.(1);
+      return r.value;
+    }
+    frac = Math.max(frac, r.value.fraction);
+    hooks.onProgress?.(frac);
+    hooks.onStatus?.(r.value.status);
+    if (hooks.shouldStop?.()) ctl.stop = true;
+    if (performance.now() - last > 30) {
+      await new Promise<void>((res) => setTimeout(res, 0));
+      last = performance.now();
+      if (hooks.shouldStop?.()) ctl.stop = true;
+    }
+  }
+}
+
+function* steps1D(pieces: Piece1D[], sources: Source1D[], S: Settings1D, ctl: { stop: boolean }): Generator<{ fraction: number; status: string }, Result1D, void> {
   const skip: string[] = [];
+  let processed = 0;
+  const totalEst = Math.max(1, pieces.reduce((n, p) => n + Math.max(0, p.qty), 0));
+  let notCut = 0;
   const problems: string[] = [];
   const notes: string[] = [];
   const allBars: OpenBar[] = [];
@@ -327,7 +369,7 @@ export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Setting
   for (const p of pieces) if (p.qty) ensureLot(p.profile, p.material).pieces.push(p);
   for (const s of sources) ensureLot(s.profile, s.material).sources.push(s);
 
-  for (const [, lot] of lots) {
+  lotLoop: for (const [lotName, lot] of lots) {
     const stock = lot.sources
       .map((s) => ({ src: s, remaining: s.qty }))
       .sort((a, b) => a.src.length - b.src.length);
@@ -368,8 +410,22 @@ export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Setting
       }
     }
     items.sort((a, b) => b.length - a.length);
+    const lotLabel = lotName.replace(/\u0000/g, " ").trim() || "bars";
+    yield { fraction: Math.min(0.95, processed / totalEst), status: `${lotLabel} • ${items.length} piece(s)` };
+    if (ctl.stop) {
+      notCut += items.length;
+      continue;
+    }
 
-    for (const p of items) {
+    for (const [at, p] of items.entries()) {
+      if (++processed % 64 === 0) {
+        yield { fraction: Math.min(0.95, processed / totalEst), status: `${lotLabel} • placing ${processed.toLocaleString()}/${totalEst.toLocaleString()} pieces` };
+        if (ctl.stop) {
+          notCut += items.length - at;
+          allBars.push(...lotBars);
+          continue lotLoop;
+        }
+      }
       // 1) try to fit into an existing open bar of this lot.
       let target: OpenBar | null = null;
       for (const b of lotBars) {
@@ -433,6 +489,8 @@ export function runOptimize1D(pieces: Piece1D[], sources: Source1D[], S: Setting
     }
     allBars.push(...lotBars);
   }
+
+  if (notCut > 0) skip.push(`Stopped before the end: ${notCut} piece(s) were not cut yet.`);
 
   // remnant / restricted-rest flags
   allBars.forEach((b, i) => {
