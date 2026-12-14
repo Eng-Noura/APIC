@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  bbox, makeSettings, parseSheetSizes, problemMessages, resizeSheet, runOptimize, setCellCanvasFactory, sides, sourcesForLot,
+  bbox, effS, mgOf, makeSettings, parseSheetSizes, problemMessages, resizeSheet, runOptimize, setCellCanvasFactory, sides, sourcesForLot,
   type Group, type OptResult, type Pt, type SheetSource2D,
 } from "./engine";
 import { fakeCanvasFactory } from "./fake-canvas";
@@ -187,5 +187,39 @@ describe("nesting on several sheet sizes", () => {
     expect(r.sheets[0].solo).toBe(true);
     expect(r.sheets[0].srcId).toBe(3);
     expect(r.sheets[0].items[0].x).toBe(0);
+  });
+});
+
+describe("own settings per thickness", () => {
+  const ov = (lotSettings: { th: number; material: string; mg?: number; gp?: number; ro?: number; tm?: number }[], sources: SheetSource2D[] = []) => ({
+    ...opts(null, sources), lotSettings,
+  });
+  it("a thickness with its own edge margin / spacing keeps them on its sheets only", async () => {
+    patchDoc();
+    const parts = [gth(1, 5, 900, 900, 2), gth(2, 10, 900, 900, 2)];
+    const r = (await runOptimize(parts, ov([{ th: 10, material: "st37", mg: 40, gp: 20 }]))) as OptResult;
+    expect(r.un).toHaveLength(0);
+    const s5 = r.sheets.filter((s) => s.th === 5);
+    const s10 = r.sheets.filter((s) => s.th === 10);
+    expect(s5.every((s) => s.mg === undefined && s.gp === undefined)).toBe(true);
+    expect(s10.every((s) => s.mg === 40 && s.gp === 20)).toBe(true);
+    // every 10 mm part sits at least 40 mm from the sheet edge; the nest's own 5 mm margin is untouched
+    for (const sh of s10) for (const it of sh.items) expect(bbox(sides(it).o)[0]).toBeGreaterThanOrEqual(40 - 0.01);
+    expect(mgOf(s10[0], S)).toBe(40);
+    expect(mgOf(s5[0], S)).toBe(5);
+    expect(effS(s10[0], S).gp).toBe(20);
+    expect(effS(s5[0], S)).toBe(S);
+  });
+  it("applies to the sizes of that thickness too", async () => {
+    patchDoc();
+    const r = (await runOptimize([gth(1, 10, 900, 900, 2)], ov([{ th: 10, material: "st37", mg: 30 }], [src(9, 10, 2000, 1000, 1), src(10, 10, 3000, 1500, null)]))) as OptResult;
+    expect(r.un).toHaveLength(0);
+    expect(r.sheets.every((s) => s.mg === 30)).toBe(true);
+    expect(r.sheets.some((s) => s.srcId === 9)).toBe(true);
+  });
+  it("without own settings nothing changes", async () => {
+    patchDoc();
+    const r = (await runOptimize([gth(1, 5, 900, 900, 2)], ov([{ th: 10, material: "st37", mg: 40 }]))) as OptResult;
+    expect(r.sheets.every((s) => s.mg === undefined && s.gp === undefined)).toBe(true);
   });
 });

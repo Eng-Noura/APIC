@@ -15,7 +15,12 @@ export interface NestCfg {
   sources?: SheetSource2D[];
   /** With sources: continue on the default sheet when they run out (default true). */
   fallback?: boolean;
+  /** Own settings per thickness / material (key = `${thickness}\u0000${material}`); an empty field follows the nest's setting. */
+  lots?: Record<string, LotCfg>;
 }
+
+/** Edge margin / part spacing / rotation / optimise time typed for one thickness (strings, as typed). */
+export interface LotCfg { mg?: string; gp?: string; ro?: string; tm?: string }
 
 export interface SavedNest {
   id: number;

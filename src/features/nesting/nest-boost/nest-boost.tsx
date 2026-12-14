@@ -17,7 +17,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { angleClick, setAngleFeedback } from "./angle-feedback";
 import { canRedo, canUndo, record, redo, resetHistory, undo, type NestHistory } from "./history";
-import { cloneResult, SavedNestsCard, type NestCfg, type SavedNest } from "./saved-nests";
+import { cloneResult, SavedNestsCard, type LotCfg, type NestCfg, type SavedNest } from "./saved-nests";
 import { SheetLotBadge, SheetStrip } from "./sheet-strip";
 import { PartDetailsDialog } from "./part-details-dialog";
 import { remnantLines } from "./remnants";
@@ -64,7 +64,6 @@ import {
   sides,
   isDetent,
   parseDXF,
-  parseSheetSizes,
   partColor,
   path,
   placedCounts,
@@ -92,6 +91,7 @@ import {
   type OptResult,
   type Pt,
   type Sel,
+  type LotOverride,
   type Settings,
   type Sheet,
   type SheetSource2D,
@@ -116,27 +116,50 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  * you like (3000x1500, 2400x1200 …), each with an optional quantity (leftovers). Sizes with a quantity are used first,
  * then sizes with no quantity (as many as needed). A thickness with no size here uses the default sheet below.
  */
+/** Own settings typed per thickness → what the optimiser takes (empty / invalid fields follow the nest's settings). */
+function lotSettingsOf(c: NestCfg): LotOverride[] | undefined {
+  const out: LotOverride[] = [];
+  for (const [key, v] of Object.entries(c.lots ?? {})) {
+    const i = key.indexOf("\u0000");
+    const num = (t: string | undefined, min: number) => (t !== undefined && t.trim() !== "" && Number.isFinite(Number(t)) && Number(t) >= min ? Number(t) : undefined);
+    const o: LotOverride = { th: Number(key.slice(0, i)) || 0, material: key.slice(i + 1), mg: num(v.mg, 0), gp: num(v.gp, 0), ro: num(v.ro, 0), tm: num(v.tm, 1) };
+    if (o.mg !== undefined || o.gp !== undefined || o.ro !== undefined || o.tm !== undefined) out.push(o);
+  }
+  return out.length ? out : undefined;
+}
+
 const sameTxt = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function LotSizes({
-  title, rows, onAdd, onUpdate, onRemove, hint,
+  title, rows, onAdd, onUpdate, onRemove, hint, own, onOwn, defaults,
 }: {
   title: string;
   rows: SheetSource2D[];
-  onAdd: (sizes: string, qty: string) => string | null;
+  /** Adds one size; returns an error text or null. */
+  onAdd: (W: number, H: number, qty: string) => string | null;
   onUpdate: (id: number, patch: Partial<SheetSource2D>) => void;
   onRemove: (id: number) => void;
   hint?: string;
+  /** This thickness's own settings (hidden until opened); leave out where they do not apply. */
+  own?: LotCfg;
+  onOwn?: (patch: LotCfg) => void;
+  /** The nest's settings, shown as the placeholder of an empty field. */
+  defaults?: { mg: string; gp: string; ro: string; tm: string };
 }) {
-  const [sizes, setSizes] = React.useState("");
+  const [len, setLen] = React.useState("");
+  const [wid, setWid] = React.useState("");
   const [qty, setQty] = React.useState("");
   const [err, setErr] = React.useState("");
   const submit = () => {
-    if (!sizes.trim()) return;
-    const e = onAdd(sizes, qty);
+    if (!len.trim() && !wid.trim()) return;
+    const e = onAdd(Number(len), Number(wid), qty);
     setErr(e ?? "");
-    if (!e) setSizes("");
+    if (!e) {
+      setLen("");
+      setWid("");
+    }
   };
+  const hasOwn = !!own && Object.values(own).some((v) => v !== undefined && v !== "");
   return (
     <div className="space-y-1.5 rounded-md border border-border p-2">
       <div className="flex items-center justify-between gap-2">
@@ -169,21 +192,52 @@ function LotSizes({
           </tbody>
         </table>
       )}
-      <div className="flex items-end gap-2 text-xs">
-        <label className="min-w-0 flex-1 space-y-1">Add size(s) (mm)
-          <Input
-            type="text" className="h-8 w-full" placeholder="3000x1500, 2400x1200x2"
-            value={sizes}
-            onChange={(e) => setSizes(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-          />
+      <div className="flex flex-wrap items-end gap-2 text-xs">
+        <label className="space-y-1">Sheet length (mm)
+          <Input type="number" min={0} className="h-8 w-24" placeholder="3000" value={len} onChange={(e) => setLen(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
+        </label>
+        <label className="space-y-1">Sheet width (mm)
+          <Input type="number" min={0} className="h-8 w-24" placeholder="1500" value={wid} onChange={(e) => setWid(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
         </label>
         <label className="space-y-1">Qty each
-          <Input type="number" min={1} className="h-8 w-16" placeholder="∞" value={qty} onChange={(e) => setQty(e.target.value)} />
+          <Input type="number" min={1} className="h-8 w-16" placeholder="∞" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
         </label>
         <Button size="sm" onClick={submit}><Plus /> Add</Button>
       </div>
       {err && <p className="text-xs text-destructive">{err}</p>}
+      {own && onOwn && defaults && (
+        <details className="rounded-md bg-muted/30 px-2 py-1 text-xs">
+          <summary className="cursor-pointer text-muted-foreground">
+            Settings for this thickness{hasOwn ? " — own values set" : " — same as the nest"}
+          </summary>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="space-y-1 text-muted-foreground">Edge margin (mm)
+              <Input type="number" min={0} className="h-8" placeholder={defaults.mg} value={own.mg ?? ""} onChange={(e) => onOwn({ mg: e.target.value })} />
+            </label>
+            <label className="space-y-1 text-muted-foreground">Part spacing (mm)
+              <Input type="number" min={0} className="h-8" placeholder={defaults.gp} value={own.gp ?? ""} onChange={(e) => onOwn({ gp: e.target.value })} />
+            </label>
+            <label className="space-y-1 text-muted-foreground">Rotation
+              <select className={selectCls} value={own.ro ?? ""} onChange={(e) => onOwn({ ro: e.target.value })}>
+                <option value="">Same as the nest</option>
+                <option value="0">None</option>
+                <option value="1">0° / 180°</option>
+                <option value="2">90° steps</option>
+                <option value="3">45° steps</option>
+                <option value="4">15° steps (slower)</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-muted-foreground">Optimize time (s)
+              <Input type="number" min={1} className="h-8" placeholder={`auto (${defaults.tm} s shared)`} value={own.tm ?? ""} onChange={(e) => onOwn({ tm: e.target.value })} />
+            </label>
+            {hasOwn && (
+              <button type="button" className="col-span-2 text-left text-[11px] text-muted-foreground underline" onClick={() => onOwn({ mg: "", gp: "", ro: "", tm: "" })}>
+                Clear — use the nest settings
+              </button>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
@@ -203,21 +257,21 @@ function SheetSourcesPanel({
   const update = (id: number, patch: Partial<SheetSource2D>) => set(sources.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   const remove = (id: number) => set(sources.filter((y) => y.id !== id));
 
-  /** Adds "3000x1500, 2400x1200x2" for one thickness / material (sizes already there only gain quantity). Returns an error text or null. */
-  const addSizes = (th: number, material: string, text: string, qtyText: string): string | null => {
-    const { items, invalid } = parseSheetSizes(text, qtyText.trim() === "" ? null : Number(qtyText));
-    if (invalid.length) return `Cannot read: ${invalid.join(", ")}. Use length x width like "3000x1500, 2400x1200x2" (the last number = how many sheets).`;
-    if (!items.length) return "Enter at least one sheet size (length x width, mm).";
+  /** Adds one sheet size for a thickness / material (a size already there only gains quantity). Returns an error text or null. */
+  const addSize = (th: number, material: string, W: number, H: number, qtyText: string): string | null => {
+    const qty = qtyText.trim() === "" ? null : Number(qtyText);
+    if (!(W > 0) || !(H > 0)) return "Enter the sheet length and width (mm).";
+    if (qty !== null && !(qty > 0)) return "Quantity must be 1 or more (leave empty for as many as needed).";
     let next = sources.slice();
-    let id = Math.max(0, ...next.map((x) => x.id));
-    for (const it of items) {
-      const same = next.findIndex((x) => x.th === th && sameTxt(x.material, material) && x.W === it.W && x.H === it.H);
-      if (same >= 0) next[same] = { ...next[same], qty: next[same].qty === null || it.qty === null ? null : next[same].qty! + it.qty };
-      else next = [...next, { id: ++id, th, material, W: it.W, H: it.H, qty: it.qty }];
-    }
+    const id = Math.max(0, ...next.map((x) => x.id)) + 1;
+    const same = next.findIndex((x) => x.th === th && sameTxt(x.material, material) && x.W === W && x.H === H);
+    if (same >= 0) next[same] = { ...next[same], qty: next[same].qty === null || qty === null ? null : next[same].qty! + qty };
+    else next = [...next, { id, th, material, W, H, qty }];
     set(next);
     return null;
   };
+  const setOwn = (key: string, patch: LotCfg) => setCfg({ ...cfg, lots: { ...(cfg.lots ?? {}), [key]: { ...(cfg.lots?.[key] ?? {}), ...patch } } });
+  const defaults = { mg: cfg.mg, gp: cfg.gp, ro: cfg.ro, tm: cfg.tm };
 
   const ths = [...new Set(lots.map((l) => l.th).filter((t) => t > 0))];
   const mats = [...new Set(lots.map((l) => l.material).filter(Boolean))];
@@ -266,9 +320,12 @@ function SheetSourcesPanel({
           key={l.key}
           title={`${l.material ? `${l.material} • ` : ""}${l.th ? `${l.th} mm` : "thickness ?"}`}
           rows={sources.filter((x) => inLot(x, l))}
-          onAdd={(t, q) => addSizes(l.th, l.material, t, q)}
+          onAdd={(W, H, q) => addSize(l.th, l.material, W, H, q)}
           onUpdate={update}
           onRemove={remove}
+          own={cfg.lots?.[l.key] ?? {}}
+          onOwn={(patch) => setOwn(l.key, patch)}
+          defaults={defaults}
         />
       ))}
       {others.length > 0 && (
@@ -305,7 +362,7 @@ function SheetSourcesPanel({
         </div>
       )}
       <details className="rounded-md border border-dashed border-border p-2 text-xs">
-        <summary className="cursor-pointer text-muted-foreground">Add sizes for another thickness / material</summary>
+        <summary className="cursor-pointer text-muted-foreground">Add a size for another thickness / material</summary>
         <div className="mt-2 flex flex-wrap gap-2">
           <label className="space-y-1">Thickness
             <Input type="number" min={0} step="any" list="sheet-src-th" className="h-8 w-20" placeholder="any" value={form.th} onChange={(e) => setForm((f) => ({ ...f, th: e.target.value }))} />
@@ -318,8 +375,8 @@ function SheetSourcesPanel({
           <LotSizes
             title={`${form.material.trim() ? `${form.material.trim()} • ` : ""}${Number(form.th) > 0 ? `${Number(form.th)} mm` : "any thickness"}`}
             rows={[]}
-            hint="type the sizes below"
-            onAdd={(t, q) => addSizes(Number(form.th) || 0, form.material.trim(), t, q)}
+            hint="type the size below"
+            onAdd={(W, H, q) => addSize(Number(form.th) || 0, form.material.trim(), W, H, q)}
             onUpdate={update}
             onRemove={remove}
           />
@@ -2539,6 +2596,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
       base: only?.base ?? null,
       fillExisting: only?.fillExisting,
       sources: c.sources?.filter((x) => x.W > 0 && x.H > 0),
+      lotSettings: lotSettingsOf(c),
       fallbackDefault: c.fallback !== false,
       shouldStop: () => stopRef.current || my !== runRef.current,
       onBest: (r) => {

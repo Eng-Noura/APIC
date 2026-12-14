@@ -95,6 +95,9 @@ export interface Sheet {
   stockH?: number;
   /** Id of the SheetSource2D this sheet comes from (undefined = the default sheet). */
   srcId?: number;
+  /** Edge margin / part spacing of this sheet when its thickness has its own settings (undefined = the nest's settings). */
+  mg?: number;
+  gp?: number;
 }
 
 /** A sheet size you have in stock (or a leftover sheet), for one thickness and material. */
@@ -112,7 +115,25 @@ export interface SheetSource2D {
 }
 
 /** Edge margin that applies to this sheet: 0 for a part-sized (solo) sheet, the setting otherwise. */
-export const mgOf = (sh: Sheet, S: Settings): number => (sh.solo ? 0 : S.mg);
+export const mgOf = (sh: Sheet, S: Settings): number => (sh.solo ? 0 : (sh.mg ?? S.mg));
+
+/** Settings of one sheet: the nest's settings, with the edge margin / part spacing of the sheet when its thickness has its own. */
+export function effS(sh: Sheet, S: Settings): Settings {
+  if (sh.mg === undefined && sh.gp === undefined) return S;
+  return makeSettings({ W: S.W, H: S.H, mg: sh.mg ?? S.mg, gp: sh.gp ?? S.gp, cell: S.cell, ro: S.ro });
+}
+
+/** Own settings of one thickness / material (anything left undefined follows the nest's settings). */
+export interface LotOverride {
+  th: number;
+  material: string;
+  mg?: number;
+  gp?: number;
+  /** Rotation mode (0..4, as in the Rotation list). */
+  ro?: number;
+  /** Optimise time for this thickness, in seconds. */
+  tm?: number;
+}
 
 /** The extent (max x, max y) reached by any part currently on the sheet. */
 export function sheetExtent(sh: Sheet): { w: number; h: number } {
@@ -1696,6 +1717,8 @@ export interface OptimizeOptions {
   sources?: SheetSource2D[];
   /** With sources: when they run out (or a part does not fit any), continue on the default sheet S.W × S.H. Default true. */
   fallbackDefault?: boolean;
+  /** Own edge margin / part spacing / rotation / optimise time for some thicknesses (+ material). */
+  lotSettings?: LotOverride[];
   shouldStop: () => boolean;
   onBest: (res: OptResult) => void;
   onStatus: (text: string) => void;
@@ -1766,6 +1789,15 @@ function fitsUsable(g: Group, S: Settings, rots: number[]): boolean {
 export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<OptResult | null> {
   const { S } = o;
   const rc: MaskCache = new Map();
+  const ovOf = (th: number, material: string) => o.lotSettings?.find((x) => Math.abs(x.th - th) < 0.01 && sameText(x.material, material));
+  /** Settings of one lot: the nest's, or with the thickness's own margin / spacing / rotation (and its own time budget in ms). */
+  const lotCtx = (th: number, material: string) => {
+    const ov = ovOf(th, material);
+    const own = !!ov && (ov.mg !== undefined || ov.gp !== undefined || ov.ro !== undefined);
+    const S2 = own ? makeSettings({ W: S.W, H: S.H, mg: ov!.mg ?? S.mg, gp: ov!.gp ?? S.gp, cell: S.cell, ro: ov!.ro ?? S.ro }) : S;
+    const marks = !!ov && (ov.mg !== undefined || ov.gp !== undefined);
+    return { S2, R2: rotList(S2.ro), ms: ov?.tm !== undefined && ov.tm > 0 ? ov.tm * 1000 : undefined, marks };
+  };
   const base = o.base ?? null;
   const baseSheets = base ? base.sheets : [];
   const placedBefore = placedCounts(base);
@@ -1774,7 +1806,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
   groups.forEach((g) => {
     if (g.seg?.role === "parent") return; // segmented original: its pieces are nested instead
     let n = Math.max(0, g.qty - (placedBefore.get(g.id) ?? 0));
-    const pg = o.pair ? pairOf(g, o.common, S.gp) : null;
+    const pg = o.pair ? pairOf(g, o.common, ovOf(g.th || 0, g.material || "")?.gp ?? S.gp) : null;
     if (pg) {
       for (let i = 0; i < n >> 1; i++) items.push(pg);
       n &= 1;
@@ -1783,7 +1815,6 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
   });
   if (!items.length) return null;
 
-  const R = rotList(S.ro);
   const key: ((g: Group) => number)[] = [
     (g) => g.area,
     (g) => Math.max(g.w, g.h),
@@ -1829,12 +1860,15 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
   /** Nests one lot on the sheet sources that apply to it: the limited ones (leftovers) first, then the unlimited ones,
    *  then the default sheet. Parts that do not fit a source (or find no sheet left) go on to the next one. */
   const nestOnSources = async (th: number, material: string, lot: Group[], list: SheetSource2D[], nLots: number) => {
+    const lc = lotCtx(th, material);
+    const SL = lc.S2;
+    const R = lc.R2;
     const stages: { src: SheetSource2D | null; S: Settings; cap: number }[] = list.map((src) => ({
       src,
-      S: makeSettings({ W: src.W, H: src.H, mg: S.mg, gp: S.gp, cell: S.cell, ro: S.ro }),
+      S: makeSettings({ W: src.W, H: src.H, mg: SL.mg, gp: SL.gp, cell: SL.cell, ro: SL.ro }),
       cap: src.qty === null ? Infinity : Math.max(0, src.qty - baseSheets.filter((x) => x.srcId === src.id).length),
     }));
-    if (o.fallbackDefault !== false) stages.push({ src: null, S, cap: Infinity });
+    if (o.fallbackDefault !== false) stages.push({ src: null, S: SL, cap: Infinity });
     const active = stages.filter((x) => x.cap > 0);
     const lbl = material ? `${material} • ${th || "?"} mm` : `${th || "?"} mm`;
     let rem = lot.slice();
@@ -1844,6 +1878,10 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
       const stamp = (sh: Sheet) => {
         sh.th = th;
         sh.material = material;
+        if (lc.marks) {
+          sh.mg = SL.mg;
+          sh.gp = SL.gp;
+        }
         if (st.src) {
           sh.W = st.src.W;
           sh.H = st.src.H;
@@ -1873,7 +1911,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
       if (cand.length && cap > 0) {
         const rc2: MaskCache = new Map();
         const t0 = performance.now();
-        const lim = (o.timeSec * 1000) / nLots / active.length;
+        const lim = (lc.ms ?? (o.timeSec * 1000) / nLots) / active.length;
         let best: { sheets: Sheet[]; un: Group[]; sc: number } | null = null;
         let k = 0;
         while (!o.shouldStop() && (k === 0 || performance.now() - t0 < lim)) {
@@ -1881,7 +1919,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
           const ord = cand.slice().sort((a, b) => kf(b) - kf(a));
           let rr = R;
           if (k >= 4 && R.length >= 3) {
-            if (S.ro === 2) rr = [R, [0, 180], [0, 90], [0, 270, 90, 180]][(Math.random() * 4) | 0];
+            if (SL.ro === 2) rr = [R, [0, 180], [0, 90], [0, 270, 90, 180]][(Math.random() * 4) | 0];
             else {
               const pick = (Math.random() * 3) | 0;
               rr = pick === 0 ? R : pick === 1 ? R.filter((a) => a % 90 === 0) : R.slice().sort(() => Math.random() - 0.5);
@@ -1925,6 +1963,9 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
   };
 
   for (const [lotIndex, { th, material }] of lots.entries()) {
+    const lc = lotCtx(th, material);
+    const S = lc.S2;
+    const R = lc.R2;
     lotNo = lotIndex;
     report(0, 1, 0);
     const lot = items.filter((g) => (g.th || 0) === th && (g.material || "") === material);
@@ -1961,7 +2002,7 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
     });
     const seeds = seedIdx.map((i) => seedOf(S, baseSheets[i]));
     const t0 = performance.now();
-    const lim = (o.timeSec * 1000) / lots.length;
+    const lim = lc.ms ?? (o.timeSec * 1000) / lots.length;
     let best: { sheets: Sheet[]; un: Group[]; sc: number } | null = null;
     let k = 0;
     while (!o.shouldStop() && (k === 0 || performance.now() - t0 < lim)) {
@@ -1987,6 +2028,10 @@ export async function runOptimize(groups: Group[], o: OptimizeOptions): Promise<
       r.sheets.forEach((x) => {
         x.th = th;
         x.material = material;
+        if (lc.marks) {
+          x.mg = S.mg;
+          x.gp = S.gp;
+        }
       });
       if ((!o.shouldStop() || !best) && (!best || r.sc < best.sc)) {
         best = r;
@@ -2280,15 +2325,16 @@ export function regap(res: OptResult, S: Settings, mg: number, gp: number): { S:
   const saved = new Map<Item, { x: number; y: number }>();
   for (const sh of res.sheets) for (const it of sh.items) saved.set(it, { x: it.x, y: it.y });
   let bad = 0;
+  const ownSet = (sh: Sheet) => sh.mg !== undefined || sh.gp !== undefined; // a thickness with its own margin / spacing keeps them
   for (const sh of res.sheets) {
-    if (sh.solo) continue; // a solo sheet has no margin / spacing grid
+    if (sh.solo || ownSet(sh)) continue; // a solo sheet has no margin / spacing grid
     for (const it of sh.items) {
       it.x = snapV(nS, it.x);
       it.y = snapV(nS, it.y);
     }
   }
   for (const sh of res.sheets) {
-    if (sh.solo) continue;
+    if (sh.solo || ownSet(sh)) continue;
     sh.items.forEach((it, idx) => {
       const sel: Sel = { sh, origSh: sh, idx, it, oth: othersOf(sh, it), off: [0, 0], pm: [0, 0], orig: { x: it.x, y: it.y, rot: it.rot } };
       if (isBad(sel, nS)) bad++;
@@ -2332,7 +2378,8 @@ export function cancelPick(sel: Sel) {
   sel.bad = false;
 }
 
-export function isBad(sel: Sel, S: Settings) {
+export function isBad(sel: Sel, S0: Settings) {
+  const S = effS(sel.sh, S0);
   if (inGhost(sel)) return false;
   const A = sides(sel.it);
   const b = bbox(A.o);
@@ -2343,7 +2390,8 @@ export function isBad(sel: Sel, S: Settings) {
   // same spacing rule as the optimiser: never share a grid cell with another part's spacing zone
   return gridBad(S, sel.sh, sel.it, sel.it.x, sel.it.y, sel.oth);
 }
-function tryPos(sel: Sel, S: Settings, x: number, y: number) {
+function tryPos(sel: Sel, S0: Settings, x: number, y: number) {
+  const S = effS(sel.sh, S0);
   const it = sel.it;
   const ox = it.x;
   const oy = it.y;
@@ -2357,7 +2405,8 @@ function tryPos(sel: Sel, S: Settings, x: number, y: number) {
   }
   return true;
 }
-export function moveTo(sel: Sel, S: Settings, tx: number, ty: number) {
+export function moveTo(sel: Sel, S0: Settings, tx: number, ty: number) {
+  const S = effS(sel.sh, S0);
   if (sel.bad) {
     // The part is currently in an invalid spot (forced rotation): let it move
     // freely so it can be dragged out; it becomes normal again once it is valid.
@@ -2378,7 +2427,8 @@ export function moveTo(sel: Sel, S: Settings, tx: number, ty: number) {
   }
 }
 /** Moves the picked part onto another sheet of the same thickness. */
-export function transfer(sel: Sel, S: Settings, sh: Sheet, idx: number, m: Pt): boolean {
+export function transfer(sel: Sel, S0: Settings, sh: Sheet, idx: number, m: Pt): boolean {
+  const S = effS(sel.sh, S0);
   const it = sel.it;
   if ((sh.th || 0) !== (sel.sh.th || 0)) return false;
   if ((sh.material || "") !== (sel.sh.material || "")) return false;
@@ -2410,7 +2460,8 @@ export function transfer(sel: Sel, S: Settings, sh: Sheet, idx: number, m: Pt): 
   return true;
 }
 /** Rotates the picked part by `d` degrees (any angle) around the centre of its bounding box. */
-export function rotate(sel: Sel, S: Settings, d: number) {
+export function rotate(sel: Sel, S0: Settings, d: number) {
+  const S = effS(sel.sh, S0);
   const it = sel.it;
   const b = bbox(sides(it).o);
   it.rot = normAngle(it.rot + d);
@@ -2450,7 +2501,8 @@ export function detentDelta(cur: number, d: number): number {
 }
 
 /** Like rotate(), but stops on every 45°. Returns true when the part landed exactly on a detent. */
-export function rotateSnap(sel: Sel, S: Settings, d: number): boolean {
+export function rotateSnap(sel: Sel, S0: Settings, d: number): boolean {
+  const S = effS(sel.sh, S0);
   const dd = detentDelta(sel.it.rot, d);
   rotate(sel, S, dd);
   return Math.abs(dd) > 1e-9 && isDetent(sel.it.rot);
@@ -2507,7 +2559,8 @@ export function itemsInRect(sh: Sheet, r: BBox, cross: boolean): Item[] {
 }
 
 /** Freezes the current geometry and starts moving the group (`m` = pointer position in mm). */
-export function startGroupDrag(ms: MultiSel, S: Settings, m: Pt) {
+export function startGroupDrag(ms: MultiSel, S0: Settings, m: Pt) {
+  const S = effS(ms.sh, S0);
   const chosen = new Set(ms.items);
   const own = ms.items.map((it) => sides(it));
   ms.drag = {
@@ -2527,7 +2580,8 @@ export function startGroupDrag(ms: MultiSel, S: Settings, m: Pt) {
 }
 
 /** True when moving the whole group by (dx, dy) from where the drag started is not allowed. */
-function groupBad(ms: MultiSel, S: Settings, dx: number, dy: number): boolean {
+function groupBad(ms: MultiSel, S0: Settings, dx: number, dy: number): boolean {
+  const S = effS(ms.sh, S0);
   const d = ms.drag as NonNullable<MultiSel["drag"]>;
   const W = ms.sh.W ?? S.W;
   const H = ms.sh.H ?? S.H;
@@ -2545,7 +2599,8 @@ function groupBad(ms: MultiSel, S: Settings, dx: number, dy: number): boolean {
  * Like a single part, it stops at the last allowed position (slides along walls / other parts) instead of ever
  * getting closer than the optimiser's spacing or leaving the margin.
  */
-export function moveGroup(ms: MultiSel, S: Settings, dx: number, dy: number) {
+export function moveGroup(ms: MultiSel, S0: Settings, dx: number, dy: number) {
+  const S = effS(ms.sh, S0);
   const d = ms.drag;
   if (!d) return;
   d.ptr = [d.pm[0] + dx, d.pm[1] + dy];
@@ -2619,7 +2674,8 @@ export function cancelGroupDrag(ms: MultiSel) {
  * Carries the whole group onto another sheet of the same thickness / material. The group is centred on the pointer
  * (pulled back inside the margin) and moves over only if every part fits there. Returns false when it does not.
  */
-export function transferGroup(ms: MultiSel, S: Settings, sh: Sheet, idx: number, m: Pt): boolean {
+export function transferGroup(ms: MultiSel, S0: Settings, sh: Sheet, idx: number, m: Pt): boolean {
+  const S = effS(ms.sh, S0);
   if (sh === ms.sh) return true;
   if ((sh.th || 0) !== (ms.sh.th || 0) || (sh.material || "") !== (ms.sh.material || "")) return false;
   if (sh.solo) return false; // a part-sized sheet takes nothing else
@@ -2663,7 +2719,8 @@ export function transferGroup(ms: MultiSel, S: Settings, sh: Sheet, idx: number,
  * the pick-up spot for a carry, the drag start for a mouse drag - on its original sheet).
  * Returns the part that stays in hand, or null when there is nothing to separate (fewer than 2 parts / no move).
  */
-export function separateGroup(ms: MultiSel, S: Settings): Item | null {
+export function separateGroup(ms: MultiSel, S0: Settings): Item | null {
+  const S = effS(ms.sh, S0);
   const dr = ms.drag;
   if (!dr || ms.items.length < 2) return null;
   const [px, py] = dr.ptr;
@@ -2704,7 +2761,8 @@ export function separateGroup(ms: MultiSel, S: Settings): Item | null {
 }
 
 /** Moves the selected group by a small step (arrow keys); it stops at the last allowed position. */
-export function nudgeGroup(ms: MultiSel, S: Settings, dx: number, dy: number) {
+export function nudgeGroup(ms: MultiSel, S0: Settings, dx: number, dy: number) {
+  const S = effS(ms.sh, S0);
   startGroupDrag(ms, S, [0, 0]);
   moveGroup(ms, S, dx, dy);
   ms.drag = undefined;
@@ -2716,7 +2774,8 @@ export function nudgeGroup(ms: MultiSel, S: Settings, dx: number, dy: number) {
  * anyway and is flagged `drag.bad` (drawn red, can't be placed) until it is moved to a free spot.
  * Needs an active drag (start one with startGroupDrag first).
  */
-export function rotateGroup(ms: MultiSel, S: Settings, d: number) {
+export function rotateGroup(ms: MultiSel, S0: Settings, d: number) {
+  const S = effS(ms.sh, S0);
   const dr = ms.drag;
   if (!dr) return;
   const bs = ms.items.map((it) => bbox(sides(it).o));
@@ -2750,7 +2809,8 @@ export function rotateGroup(ms: MultiSel, S: Settings, d: number) {
 }
 
 /** Like rotateGroup(), but stops on every 45° (measured on the first part of the block). True = landed on a detent. */
-export function rotateGroupSnap(ms: MultiSel, S: Settings, d: number): boolean {
+export function rotateGroupSnap(ms: MultiSel, S0: Settings, d: number): boolean {
+  const S = effS(ms.sh, S0);
   const ref = ms.items[0];
   if (!ref) return false;
   const dd = detentDelta(ref.rot, d);
