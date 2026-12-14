@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { PART_LIST_FILE_ACCEPT, partListFileKind } from "./part-list-file";
 import { EXCEL_TEMPLATE_URL } from "./excel-import-dialog";
 import { PartForm } from "./part-form";
+import { AddPartDialog } from "./add-part-dialog";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
 import { ExcelImportDialog } from "./excel-import-dialog";
@@ -568,7 +569,19 @@ export function PartsGrid({
         </>
       )}
 
-      {canCreate && form.drawingId && (
+      {canCreate && form.drawingId && !form.editing && (
+        // adding a part: the "Add part by dimensions" window (shape picker + every field of the old Add Item form)
+        <AddPartDialog
+          open={form.open}
+          onOpenChange={(v) => setForm((s) => ({ ...s, open: v }))}
+          drawingId={form.drawingId}
+          nextItemNo={nextItemNoOf(form.drawingId)}
+          tab={tab}
+          onSaved={onChanged}
+        />
+      )}
+
+      {canCreate && form.drawingId && form.editing && (
         <PartForm
           open={form.open}
           onOpenChange={(v) => setForm((s) => ({ ...s, open: v }))}
