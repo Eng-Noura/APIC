@@ -499,7 +499,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
         for (const d of drawings) {
           for (const part of d.parts) {
             if (wanted && !wanted.has(part.id)) continue;
-            if (nestKindOf(part.partType) !== "1D") continue; // plates belong to the 2D tool
+            if (nestKindOf(part.partType, part.geometry) !== "1D") continue; // plates belong to the 2D tool
             const label = partListLabel(d.drawingNumber, part.itemNo, part.description);
             // a part that was made FROM this nest (Part List took it from here) is already in the nest: sending it back would duplicate it
             if (part.nestKind === "1D" && part.nestPartId !== null) { skipped.push(`${label}: it came from this nest`); continue; }

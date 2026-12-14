@@ -9,11 +9,17 @@ import type { TakeoffPartRow } from "@/features/takeoff/types";
 export type NestKind = "1D" | "2D" | "NONE";
 
 /** Accessories are bought-out items: they are never nested ("NONE"). */
-export function nestKindOf(partType: string): NestKind {
+export function nestKindOf(partType: string, geometry?: Record<string, unknown> | null): NestKind {
   if (partType === "ACCESSORY") return "NONE";
+  // a plate typed as "cut as bar" is a flat bar: it is cut to length from stock bars (1D), not nested on a sheet
+  if (partType === "PLATE" && isBarGeometry(geometry)) return "1D";
   // a cone is cut from sheet (its flat pattern is a plate outline), so it nests in 2D like a plate
   return partType === "PLATE" || partType === "CONE" ? "2D" : "1D";
 }
+
+/** A rectangle plate marked "cut as bar" (geometry.nestAs = "1D"): its length is the bar length, its width x thickness the profile. */
+export const isBarGeometry = (g: Record<string, unknown> | null | undefined): boolean => !!g && g.nestAs === "1D";
+export const isBarPlate = (part: { partType: string; geometry: Record<string, unknown> | null }): boolean => part.partType === "PLATE" && isBarGeometry(part.geometry);
 
 export interface Piece1DInput {
   name: string;
@@ -61,6 +67,15 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
       const profile = od > 0 ? `PIPE OD${fmt(od)}${thk}` : "PIPE";
       return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: "PIPE" } };
     }
+    case "PLATE": {
+      if (!isBarGeometry(g)) return { error: "PLATE has no bar length" };
+      const length = mm(num(g.length));
+      const width = mm(num(g.width));
+      if (length <= 0) return { error: "no length" };
+      if (width <= 0) return { error: "no width" };
+      const profile = `FB ${fmt(width)}${part.thicknessMm ? `x${fmt(part.thicknessMm)}` : ""}`;
+      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: "PLATE" } };
+    }
     default:
       return { error: `${part.partType} has no bar length` };
   }
@@ -71,7 +86,7 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
  * Returns the size in mm, or null when the shape is not a plain rectangle.
  */
 export function plainRectangleMm(part: { partType: string; geometry: Record<string, unknown> | null; areaFormula: string | null }): { l: number; w: number } | null {
-  if (part.partType !== "PLATE") return null;
+  if (part.partType !== "PLATE" || isBarGeometry(part.geometry)) return null;
   // The server stores "width*length" on every plain plate, so only a DIFFERENT typed area (e.g. a triangle) rules a rectangle out.
   const af = (part.areaFormula ?? "").replace(/\s+/g, "").toLowerCase();
   if (af && af !== "width*length" && af !== "length*width") return null;
@@ -85,6 +100,7 @@ export function plainRectangleMm(part: { partType: string; geometry: Record<stri
 /** True when the part can be sent to a nesting tool: a plate with a valid DXF or a plain rectangle, or a part with a bar length. */
 export function isNestable(part: TakeoffPartRow): boolean {
   if (part.qty <= 0) return false;
+  if (isBarPlate(part)) return !("error" in partTo1DPiece(part));
   if (part.partType === "PLATE" || part.partType === "CONE") return !!part.dxf?.valid || !!plainRectangleMm(part);
   return !("error" in partTo1DPiece(part));
 }

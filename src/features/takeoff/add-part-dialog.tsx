@@ -49,6 +49,8 @@ interface F {
   length: string; width: string; a: string; b: string; angle: string; d1: string; d2: string; height: string; height2: string; radius: string;
   cpBy: "Chord" | "Arc" | "Angle" | "Slope"; cpCut: boolean; cpValue: string;
   hasHole: boolean; hole: string; cutouts: string;
+  /** Rectangle only: cut it as a flat bar (1D) instead of nesting it on a sheet. */
+  asBar: boolean;
   // 1D
   kind1d: "HOT_ROLLED" | "PIPE";
   profile: string; hrLength: string; kgPerM: string; paintPerM: string;
@@ -60,7 +62,7 @@ interface F {
 const emptyForm = (itemNo: number, shape: F["shape"] = "Rectangle", kind1d: F["kind1d"] = "HOT_ROLLED"): F => ({
   itemNo: String(itemNo), description: "", material: "", qty: "1", side: "EXTERNAL", paintSides: "2", posNo: "", remark: "", thk: "",
   shape, length: "", width: "", a: "", b: "", angle: "90", d1: "", d2: "", height: "", height2: "", radius: "",
-  cpBy: "Chord", cpCut: false, cpValue: "", hasHole: false, hole: "", cutouts: "",
+  cpBy: "Chord", cpCut: false, cpValue: "", hasHole: false, hole: "", cutouts: "", asBar: false,
   kind1d, profile: "", hrLength: "", kgPerM: "", paintPerM: "", od: "", pipeLength: "", unit: "pcs", unitWeight: "",
 });
 
@@ -81,7 +83,7 @@ function fromPart(part: TakeoffPartRow): { f: F; override: string | null } {
     if (stored && stored !== buildDefaultAreaFormula(part.partType, part.geometry).trim()) override = part.areaFormula;
   };
   if (part.partType === "PLATE") {
-    f.length = mmStr(g.length); f.width = mmStr(g.width); f.cutouts = str(g.cutoffFormula);
+    f.length = mmStr(g.length); f.width = mmStr(g.width); f.cutouts = str(g.cutoffFormula); f.asBar = g.nestAs === "1D";
     customFormula();
     f.shape = override !== null ? "Custom" : "Rectangle";
   } else if (part.partType === "CONE") {
@@ -163,6 +165,10 @@ function build(f: F, tab: Tab): Built {
     if (cutIsFormula) {
       const have = (r.body.geometry.cutoffFormula as string | null) || "";
       r.body.geometry = { ...r.body.geometry, cutoffFormula: [have, cutRaw].filter(Boolean).join("+") };
+    }
+    if (f.shape === "Rectangle" && f.asBar) {
+      if (f.hasHole) return { problem: "A flat bar has no hole — untick \"Cut as bar\" or remove the hole." };
+      r.body.geometry = { ...r.body.geometry, nestAs: "1D" };
     }
     return { body: r.body, name };
   }
@@ -421,6 +427,12 @@ export function AddPartDialog({
                   <Checkbox checked={f.hasHole} onCheckedChange={(v) => set("hasHole", v === true)} />
                   Has a round hole (in the middle)
                 </label>
+                {f.shape === "Rectangle" && (
+                  <label className="flex items-center gap-2 text-sm" title="Length = bar length, Width x Thk = profile. It goes to 1D Nesting and is cut from stock bars.">
+                    <Checkbox checked={f.asBar} onCheckedChange={(v) => set("asBar", v === true)} />
+                    Cut as bar (1D) — flat bar cut to length
+                  </label>
+                )}
                 {f.hasHole && <Field label="Hole diameter (mm)"><NumInput value={f.hole} onChange={(v) => set("hole", v)} /></Field>}
               </div>
             )}

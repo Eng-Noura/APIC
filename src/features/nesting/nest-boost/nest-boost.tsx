@@ -1994,7 +1994,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
             if (wanted && !wanted.has(part.id)) continue;
             const label = `${d.drawingNumber} #${part.itemNo} ${part.description}`;
             // Only plates are nested in 2D; everything else goes to the 1D tool.
-            if (nestKindOf(part.partType) !== "2D") {
+            if (nestKindOf(part.partType, part.geometry) !== "2D") {
               if (!wanted) continue; // bulk import: silently leave 1D parts to the 1D tool
               skipped.push(part.partType === "ACCESSORY"
                 ? `${label}: accessories are bought-out items and are not nested`

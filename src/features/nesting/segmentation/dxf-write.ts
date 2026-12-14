@@ -12,7 +12,8 @@
  *  - the ASSEMBLY drawing: the original outline, every finished segment where it belongs, the cut
  *    outlines when an overlap / gap makes them differ, the seams and the labels, on separate layers.
  */
-import { loopBBox, regionBBox, regionInteriorPoint } from "./geometry";
+import { minBoxAngle, rotateRegion } from "./convert";
+import { flattenLoop, loopBBox, regionBBox, regionInteriorPoint } from "./geometry";
 import type { Plan, Segment } from "./planner";
 import { seamLines } from "./preview-path";
 import type { Loop, Pt, Region } from "./types";
@@ -124,6 +125,10 @@ export interface PieceDxfOptions {
 
 /** DXF of one segment: the CUT geometry at the origin — the same coordinates as the part created in the nest. */
 export function segmentDxf(seg: Segment, opts: PieceDxfOptions = {}): string {
+  // same turn as the part made in the nest (smallest bounding box, long side along X)
+  const ang = minBoxAngle(flattenLoop(seg.cut.outer, 0.1, { extremes: true }));
+  const cut = rotateRegion(seg.cut, ang);
+  seg = { ...seg, cut, finished: seg.finished === seg.cut ? cut : rotateRegion(seg.finished, ang) };
   const o = cutOrigin(seg);
   const off: Pt = [-o[0], -o[1]];
   const ents = regionEntities(seg.cut, LAYER.cut.name, off);

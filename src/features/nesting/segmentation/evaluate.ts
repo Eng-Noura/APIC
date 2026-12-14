@@ -12,7 +12,7 @@
  *  - quantity matters: the pieces are nested × the original's quantity, exactly as after approval.
  */
 import { makeSettings, runOptimize, type Group, type OptResult, type Settings } from "../nest-boost/engine";
-import { regionToGroupShape } from "./convert";
+import { alignRegion, regionToGroupShape } from "./convert";
 import type { SheetSize } from "./fit";
 import type { Plan } from "./planner";
 
@@ -52,7 +52,7 @@ export interface EngineEval {
 export function piecesFor(plan: Plan, part: Pick<Group, "qty" | "th" | "material">, tol = 0.1): Group[] {
   const qty = Math.max(1, Math.round(Number.isFinite(part.qty) ? part.qty : 1));
   return plan.segments.map((s, i) => {
-    const sh = regionToGroupShape(s.cut, tol);
+    const sh = regionToGroupShape(alignRegion(s.cut, tol), tol);
     return {
       id: i + 1,
       sn: i + 1,

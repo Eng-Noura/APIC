@@ -291,8 +291,8 @@ export function PartsGrid({
   // Plates go to the 2D tool (need a valid DXF); every other type goes to 1D.
   function sendToNesting(ids: string[]) {
     const chosen = ids.map((id) => byId.get(id)?.part).filter((p): p is TakeoffPartRow => !!p && isNestable(p));
-    const ids2D = chosen.filter((p) => nestKindOf(p.partType) === "2D").map((p) => p.id);
-    const ids1D = chosen.filter((p) => nestKindOf(p.partType) === "1D").map((p) => p.id);
+    const ids2D = chosen.filter((p) => nestKindOf(p.partType, p.geometry) === "2D").map((p) => p.id);
+    const ids1D = chosen.filter((p) => nestKindOf(p.partType, p.geometry) === "1D").map((p) => p.id);
     if (ids2D.length) queueForNesting(ids2D, "2D");
     if (ids1D.length) queueForNesting(ids1D, "1D");
     toast.success(

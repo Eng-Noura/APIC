@@ -37,6 +37,8 @@ const plateSchema = z.object({
     width: z.number().positive("Width is required"),
     length: z.number().positive("Length is required"),
     cutoffFormula: z.string().max(200).optional().nullable(),
+    // "1D" = a flat bar: cut to length from stock bars in 1D Nesting instead of nested on a sheet
+    nestAs: z.literal("1D").optional().nullable(),
   }),
   areaFormula: z.string().max(300).optional().nullable(),
 });

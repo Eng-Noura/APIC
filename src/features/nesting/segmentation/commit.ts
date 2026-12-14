@@ -13,7 +13,7 @@
  * Nothing here touches the nest result; callers decide what to clear (see `removedIds`).
  */
 import type { Counters, Group } from "../nest-boost/engine";
-import { regionToGroupShape } from "./convert";
+import { alignRegion, regionToGroupShape } from "./convert";
 import type { Plan, PlanInput } from "./planner";
 
 /** Name of the piece made from segment `segId` of `parentName`, e.g. "PART-001-S01" (also its DXF file name). */
@@ -93,7 +93,8 @@ export function commitSegmentation(a: CommitArgs): CommitResult {
   const planId = `P${parent.id}.${counters.id}`;
 
   const children: Group[] = a.plan.segments.map((s, i) => {
-    const shape = regionToGroupShape(s.cut, a.tol ?? 0.1);
+    // the piece is turned into its smallest bounding box, so a curved strip has a sensible length x width
+    const shape = regionToGroupShape(alignRegion(s.cut, a.tol ?? 0.1), a.tol ?? 0.1);
     return {
       id: counters.id++,
       sn: ++counters.sn,

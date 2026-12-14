@@ -19,10 +19,10 @@ export const TABS: { id: TabId; title: string; subtitle: string; noun: string }[
 
 export const TAB_IDS: TabId[] = ["2D", "1D", "ACC"];
 
-export function tabOf(part: Pick<TakeoffPartRow, "partType">): TabId {
+export function tabOf(part: Pick<TakeoffPartRow, "partType" | "geometry">): TabId {
   // a cone is made from sheet (its area and thickness give the weight, it has no bar length), so it is listed with the plates
   if (part.partType === "CONE") return "2D";
-  const k = nestKindOf(part.partType);
+  const k = nestKindOf(part.partType, part.geometry);
   return k === "2D" ? "2D" : k === "1D" ? "1D" : "ACC";
 }
 
