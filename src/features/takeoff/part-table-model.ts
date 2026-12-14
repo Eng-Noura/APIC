@@ -1,7 +1,7 @@
 // The Part List's three tables — rules only, no React, no database.
 //
-//   2D Nesting   plates and sheets            (nestKindOf = "2D")
-//   1D Nesting   profiles, bars, pipes, cones (nestKindOf = "1D")
+//   2D Nesting   plates, sheets and cones (a cone is a sheet part, rolled from its flat pattern)
+//   1D Nesting   profiles, bars, pipes             (nestKindOf = "1D")
 //   Accessories  bolts, nuts, washers…        (nestKindOf = "NONE": bought out, never nested)
 //
 // A part is in exactly one table: the one the existing routing (`nestKindOf`) says. Nothing is recalculated here.
@@ -20,6 +20,8 @@ export const TABS: { id: TabId; title: string; subtitle: string; noun: string }[
 export const TAB_IDS: TabId[] = ["2D", "1D", "ACC"];
 
 export function tabOf(part: Pick<TakeoffPartRow, "partType">): TabId {
+  // a cone is made from sheet (its area and thickness give the weight, it has no bar length), so it is listed with the plates
+  if (part.partType === "CONE") return "2D";
   const k = nestKindOf(part.partType);
   return k === "2D" ? "2D" : k === "1D" ? "1D" : "ACC";
 }

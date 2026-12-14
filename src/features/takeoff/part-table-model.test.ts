@@ -23,13 +23,13 @@ describe("the three tables", () => {
     expect(tabOf({ partType: "PLATE" })).toBe("2D");
     expect(tabOf({ partType: "HOT_ROLLED" })).toBe("1D");
     expect(tabOf({ partType: "PIPE" })).toBe("1D");
-    expect(tabOf({ partType: "CONE" })).toBe("1D");
+    expect(tabOf({ partType: "CONE" })).toBe("2D"); // a cone is sheet work, listed with the plates
     expect(tabOf({ partType: "ACCESSORY" })).toBe("ACC");
   });
   it("splits without losing, duplicating or mixing parts", () => {
     const s = splitByTab(drawings);
-    expect(s["2D"].map((r) => r.part.id)).toEqual(["a"]);
-    expect(s["1D"].map((r) => r.part.id)).toEqual(["b", "d"]);
+    expect(s["2D"].map((r) => r.part.id)).toEqual(["a", "d"]);
+    expect(s["1D"].map((r) => r.part.id)).toEqual(["b"]);
     expect(s.ACC.map((r) => r.part.id)).toEqual(["c"]);
     expect(TAB_IDS.flatMap((t) => s[t]).length).toBe(4);
   });
@@ -70,10 +70,9 @@ describe("status", () => {
     expect(partStatus(part({ dxf: dxf(true) })).label).toBe("Ready to nest");
     expect(partStatus(part({})).label).toBe("No DXF");
   });
-  it("1D: in nest, ready, not nestable (cone), incomplete (no length)", () => {
+  it("1D: in nest, ready, incomplete (no length)", () => {
     expect(partStatus(part({ partType: "HOT_ROLLED", geometry: { profile: "IPE", length: 2 }, nestKind: "1D", nestPartId: 1 })).label).toBe("In nest");
     expect(partStatus(part({ partType: "HOT_ROLLED", geometry: { profile: "IPE", length: 2 } })).label).toBe("Ready to nest");
-    expect(partStatus(part({ partType: "CONE", geometry: {} })).label).toBe("Not nestable");
     expect(partStatus(part({ partType: "HOT_ROLLED", geometry: { profile: "IPE" } })).label).toBe("Incomplete");
   });
   it("accessories: weight set or not", () => {
@@ -126,7 +125,7 @@ describe("progress label (no numbered pages)", () => {
 
 describe("totals", () => {
   it("adds up what the rows hold, treating empty as 0", () => {
-    const rows = splitByTab(drawings)["1D"];
+    const rows = splitByTab(drawings)["2D"];
     expect(totalsOf(rows)).toEqual({ count: 2, weightKg: 20, areaSqm: 2, paintSqm: 4 });
     expect(totalsOf([])).toEqual({ count: 0, weightKg: 0, areaSqm: 0, paintSqm: 0 });
   });

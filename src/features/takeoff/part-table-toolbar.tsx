@@ -10,7 +10,7 @@ import { PART_TYPE_LABEL, type ColumnDef, type TabId } from "./part-table-model"
 import type { GroupingsData } from "@/server/services/part-grouping.service";
 import type { PartType } from "./types";
 
-const TYPES_1D: PartType[] = ["HOT_ROLLED", "PIPE", "CONE"];
+const TYPES_1D: PartType[] = ["HOT_ROLLED", "PIPE"];
 
 function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) {
   return (
