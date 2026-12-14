@@ -8,8 +8,9 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { useTakeoffProject } from "@/features/takeoff/project-context";
 import { decodeSnapshot } from "@/features/nesting/nest-boost/persist";
+import type { Result1D, Settings1D, Source1D } from "@/features/nesting/nest-boost-1d/engine";
 import { buildMaterialRequests } from "@/features/nesting/nest-boost/material-requests";
-import { sourcesFromMaterialLines, type ScrapSource } from "./from-nesting";
+import { sourcesFromMaterialLines, sourcesFromRawRows1D, type ScrapSource } from "./from-nesting";
 import {
   calculateScrapRow, calculateScrapScenarios, calculateScrapTotals,
   type ScrapRowInput,
@@ -71,27 +72,57 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
       setSignature(""); setHasNesting(false); setGroups([]); setRunChanged(false); setUnplaced(0); setUnweighable(0);
       setLoading(true);
       try {
-        const res = await fetch(`/api/nesting/workspace?kind=2D&projectId=${projectId}`).catch(() => null);
-        if (!res?.ok || cancelled) return;
-        const snap = decodeSnapshot((await res.json())?.data);
-        if (!snap || snap.groups.length === 0 || cancelled) return;
-        setHasNesting(true);
-        if (!snap.result || snap.result.sheets.length === 0 || !snap.resS) return;
+        const [res2, res1] = await Promise.all([
+          fetch(`/api/nesting/workspace?kind=2D&projectId=${projectId}`).catch(() => null),
+          fetch(`/api/nesting/workspace?kind=1D&projectId=${projectId}`).catch(() => null),
+        ]);
+        if (cancelled) return;
+        const all: SourceGroup[] = [];
+        let skipped = 0;
+        let notPlaced = 0;
+        let anyNesting = false;
 
-        const { sources, unweighable: skipped } = sourcesFromMaterialLines(buildMaterialRequests(snap.result, snap.resS));
-        const sig = sources.map((g) => `${g.key}:${g.buyQty}:${g.buyWeightKg}:${g.usedWeightKg}`).join("|");
+        // 2D: plates, from the saved 2D nest
+        const snap = res2?.ok ? decodeSnapshot((await res2.json())?.data) : null;
+        if (snap && snap.groups.length > 0) {
+          anyNesting = true;
+          if (snap.result && snap.result.sheets.length > 0 && snap.resS) {
+            const r = sourcesFromMaterialLines(buildMaterialRequests(snap.result, snap.resS));
+            all.push(...r.sources);
+            skipped += r.unweighable;
+            notPlaced += snap.result.un.length;
+          }
+        }
+
+        // 1D: bars / profiles, from the saved 1D nest (loaded only here, so the Excel library stays out of the page's first load)
+        const d1 = res1?.ok ? ((await res1.json())?.data as { pieces?: unknown[]; sources?: Source1D[]; result?: Result1D | null; resS?: Settings1D | null } | null) : null;
+        if (d1 && Array.isArray(d1.pieces) && d1.pieces.length > 0) {
+          anyNesting = true;
+          if (d1.result?.layouts?.length && d1.resS) {
+            const { rawRows1D } = await import("@/features/nesting/report/report-1d");
+            const r = sourcesFromRawRows1D(rawRows1D(d1.result, d1.resS, undefined, Array.isArray(d1.sources) ? d1.sources : []));
+            all.push(...r.sources);
+            skipped += r.unweighable;
+            notPlaced += d1.result.skip?.length ?? 0;
+          }
+        }
+        if (cancelled || !anyNesting) return;
+        setHasNesting(true);
+        if (all.length === 0 && skipped === 0) return;
+
+        const sig = all.map((g) => `${g.key}:${g.buyQty}:${g.buyWeightKg}:${g.usedWeightKg}`).join("|");
         const saved = loadScrapState(projectId);
         if (saved) {
-          const keep = new Set(sources.map((g) => g.key));
+          const keep = new Set(all.map((g) => g.key));
           setOverrides(Object.fromEntries(Object.entries(saved.overrides).filter(([k]) => keep.has(k))));
           setRunChanged(!!saved.nestSignature && saved.nestSignature !== sig);
         } else {
           setOverrides({});
         }
-        setUnplaced(snap.result.un.length);
+        setUnplaced(notPlaced);
         setUnweighable(skipped);
-        setGroups(sources);
-        setSignature(sig);
+        setGroups(all);
+        setSignature(sig || "none");
         loaded.current = true;
       } finally {
         if (!cancelled) setLoading(false);
@@ -114,14 +145,17 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
     const widthMm = o.widthMm && o.widthMm > 0 ? o.widthMm : g.widthMm;
     const lengthMm = o.lengthMm && o.lengthMm > 0 ? o.lengthMm : g.lengthMm;
     const resized = widthMm !== g.widthMm || lengthMm !== g.lengthMm;
-    const buyAreaSqm = resized ? (widthMm * lengthMm * g.buyQty) / 1e6 : g.buyAreaSqm;
+    const is1D = g.kind === "1D";
+    // a plate: area × thickness; a bar: length × kg per metre of the profile (widthMm is the bar length)
+    const buyAreaSqm = !resized ? g.buyAreaSqm : is1D ? g.buyAreaSqm * (widthMm / g.widthMm) : (widthMm * lengthMm * g.buyQty) / 1e6;
+    const buyWeightKg = !resized ? g.buyWeightKg : is1D ? (g.buyQty * widthMm / 1000) * (g.kgPerM ?? 0) : buyAreaSqm * g.thicknessMm * STEEL_KG_PER_M2_MM;
     return {
       ...g,
       widthMm,
       lengthMm,
-      label: resized ? `${g.material} ${g.thicknessMm} mm — ${widthMm} x ${lengthMm}` : g.label,
+      label: !resized ? g.label : is1D ? `${g.profile}  L=${widthMm}${g.label.includes(" · ") ? g.label.slice(g.label.indexOf(" · ")) : ""}` : `${g.material} ${g.thicknessMm} mm — ${widthMm} x ${lengthMm}`,
       buyAreaSqm,
-      buyWeightKg: resized ? buyAreaSqm * g.thicknessMm * STEEL_KG_PER_M2_MM : g.buyWeightKg,
+      buyWeightKg,
       costPerKg,
       usedLaterPct: o.usedLaterPct ?? defaults.usedLaterPct,
       usedLaterPriceLEPerKg: o.usedLaterPriceLEPerKg ?? costPerKg, // kept remnants are valued at cost unless told otherwise
@@ -164,8 +198,8 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
 
   if (!projectId) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="No project selected" description="Pick the active project in the sidebar to manage its scrap." />;
   if (loading) return <div className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">Loading…</div>;
-  if (!hasNesting) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="No nesting yet" description="Add parts in 2D Nesting for this project first — Scrap Management reads its saved result." />;
-  if (!signature) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="Nesting not run yet" description="Run the 2D Nesting first, then come back — this page always reflects the project's current nest." />;
+  if (!hasNesting) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="No nesting yet" description="Add parts in 2D or 1D Nesting for this project first — Scrap Management reads their saved results." />;
+  if (!signature) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="Nesting not run yet" description="Run the 2D and/or 1D Nesting first, then come back — this page always reflects the project's current nests." />;
   if (groups.length === 0) return <EmptyState icon={<Boxes className="h-5 w-5" />} title="Nothing to show" description="None of the nested sheets has a thickness, so their weight can't be worked out. Set a thickness on the parts in 2D Nesting." />;
 
   return (
@@ -181,13 +215,13 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
       {unplaced > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <span>{unplaced} part(s) were not placed in the nest, so the used weight is incomplete until they fit.</span>
+          <span>{unplaced} part(s) were not placed in the nest (2D) or not cut (1D), so the used weight is incomplete until they fit.</span>
         </div>
       )}
       {unweighable > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <span>{unweighable} sheet size(s) have no thickness set and are left out. Set the thickness in 2D Nesting to include them.</span>
+          <span>{unweighable} source(s) can't be weighed and are left out: a plate with no thickness (set it in 2D Nesting) or a profile whose weight per metre is unknown (1D Nesting).</span>
         </div>
       )}
 
@@ -246,7 +280,18 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
                     <input type="checkbox" aria-label={`Select ${r.label}`} checked={selected.has(r.key)} onChange={() => toggleRow(r.key)} />
                   </td>
                   <td className="px-3 py-2">
-                    <div className="font-medium">{r.material} {r.thicknessMm} mm</div>
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${r.kind === "1D" ? "bg-violet-100 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300" : "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"}`}>{r.kind === "1D" ? "1D" : "2D"}</span>
+                      {r.kind === "1D" ? `${r.profile}${r.material && r.material !== "Steel" ? ` · ${r.material}` : ""}` : `${r.material} ${r.thicknessMm} mm`}
+                    </div>
+                    {r.kind === "1D" ? (
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <label className="flex items-center gap-1">Bar length
+                          <NumCell className="w-24" step="1" value={r.widthMm} onChange={(n) => setRow(r.key, { widthMm: n })} />
+                        </label>
+                        mm
+                      </div>
+                    ) : (
                     <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                       <label className="flex items-center gap-1">Length
                         <NumCell className="w-20" step="1" value={r.widthMm} onChange={(n) => setRow(r.key, { widthMm: n })} />
@@ -257,9 +302,10 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
                       </label>
                       mm
                     </div>
+                    )}
                     {orig && (r.widthMm !== orig.widthMm || r.lengthMm !== orig.lengthMm) && (
                       <div className="mt-1 text-[11px] text-muted-foreground">
-                        Nest used {orig.widthMm} × {orig.lengthMm} — buy kg is for the size above.
+                        Nest used {orig.kind === "1D" ? `${orig.widthMm} mm bars` : `${orig.widthMm} × ${orig.lengthMm}`} — buy kg is for the size above.
                       </div>
                     )}
                     {r.shortage && (

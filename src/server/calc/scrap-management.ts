@@ -14,6 +14,9 @@
 //   Effective cost/kg = (Used cost + Net scrap loss) / Used kg    (the price per kg to hand to Pricing)
 
 export interface ScrapRowInput {
+  /** "1D" = a profile + bar length (widthMm = bar length, lengthMm = 0); default "2D" = a plate size. Display only: the maths is the same. */
+  kind?: "2D" | "1D";
+  profile?: string;
   key: string;
   label: string;
   material: string;
