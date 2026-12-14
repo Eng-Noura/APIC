@@ -22,6 +22,7 @@ type SourceGroup = ScrapSource;
 const fmt = (n: number, d = 2) => n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
 const pct = (n: number, d = 1) => `${fmt(n * 100, d)}%`;
 const SCENARIOS = [0, 0.25, 0.5, 0.75, 1];
+const STEEL_KG_PER_M2_MM = 7.85;
 
 /** Number cell that lets the field be empty while typing and only commits real numbers. */
 function NumCell({ value, onChange, step = "any", max, className }: {
@@ -33,7 +34,7 @@ function NumCell({ value, onChange, step = "any", max, className }: {
   return (
     <Input
       type="number" inputMode="decimal" step={step} min={0} max={max} value={text}
-      className={`h-8 w-24 bg-sky-50 px-2 text-right dark:bg-sky-950/30 ${className ?? ""}`}
+      className={`h-8 bg-sky-50 px-2 text-right dark:bg-sky-950/30 ${className ?? "w-24"}`}
       onBlur={() => setDraft(null)}
       onChange={(e) => {
         setDraft(e.target.value);
@@ -109,8 +110,18 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
     const o = overrides[g.key] ?? {};
     const defaults = DEFAULT_SCRAP_DEFAULTS; // starting values until you type or apply your own
     const costPerKg = o.costPerKg ?? defaults.costPerKg;
+    // A sheet size typed here changes what is bought (same number of sheets); what the parts use stays as the nest says.
+    const widthMm = o.widthMm && o.widthMm > 0 ? o.widthMm : g.widthMm;
+    const lengthMm = o.lengthMm && o.lengthMm > 0 ? o.lengthMm : g.lengthMm;
+    const resized = widthMm !== g.widthMm || lengthMm !== g.lengthMm;
+    const buyAreaSqm = resized ? (widthMm * lengthMm * g.buyQty) / 1e6 : g.buyAreaSqm;
     return {
       ...g,
+      widthMm,
+      lengthMm,
+      label: resized ? `${g.material} ${g.thicknessMm} mm — ${widthMm} x ${lengthMm}` : g.label,
+      buyAreaSqm,
+      buyWeightKg: resized ? buyAreaSqm * g.thicknessMm * STEEL_KG_PER_M2_MM : g.buyWeightKg,
       costPerKg,
       usedLaterPct: o.usedLaterPct ?? defaults.usedLaterPct,
       usedLaterPriceLEPerKg: o.usedLaterPriceLEPerKg ?? costPerKg, // kept remnants are valued at cost unless told otherwise
@@ -228,6 +239,7 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
           <tbody>
             {rows.map((r) => {
               const edited = !!overrides[r.key] && Object.keys(overrides[r.key]).length > 0;
+              const orig = groups.find((g) => g.key === r.key);
               return (
                 <tr key={r.key} className="border-t border-border align-middle">
                   <td className="px-3 py-2">
@@ -235,7 +247,21 @@ export function ScrapManagementView({ canExport }: { canExport: boolean }) {
                   </td>
                   <td className="px-3 py-2">
                     <div className="font-medium">{r.material} {r.thicknessMm} mm</div>
-                    <div className="text-xs text-muted-foreground">{r.widthMm} × {r.lengthMm} mm</div>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <label className="flex items-center gap-1">Length
+                        <NumCell className="w-20" step="1" value={r.widthMm} onChange={(n) => setRow(r.key, { widthMm: n })} />
+                      </label>
+                      ×
+                      <label className="flex items-center gap-1">Width
+                        <NumCell className="w-20" step="1" value={r.lengthMm} onChange={(n) => setRow(r.key, { lengthMm: n })} />
+                      </label>
+                      mm
+                    </div>
+                    {orig && (r.widthMm !== orig.widthMm || r.lengthMm !== orig.lengthMm) && (
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Nest used {orig.widthMm} × {orig.lengthMm} — buy kg is for the size above.
+                      </div>
+                    )}
                     {r.shortage && (
                       <div className="mt-1 inline-flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive">
                         <AlertTriangle className="h-3 w-3" /> Short by {fmt(r.shortageKg, 0)} kg — buy qty too low

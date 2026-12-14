@@ -1,7 +1,11 @@
 import type { ScrapRowInput } from "@/server/calc/scrap-management";
 
-/** The four numbers the user types, per source row. */
-export type ScrapRowEdit = Pick<ScrapRowInput, "costPerKg" | "usedLaterPct" | "usedLaterPriceLEPerKg" | "scrapSellPriceLEPerKg">;
+/** The numbers the user types, per source row (prices, % kept, and the stock-sheet size). */
+export type ScrapRowEdit = Pick<ScrapRowInput, "costPerKg" | "usedLaterPct" | "usedLaterPriceLEPerKg" | "scrapSellPriceLEPerKg"> & {
+  /** Stock-sheet size typed for this source (mm). Same order as the nest: widthMm = the sheet "Length", lengthMm = the sheet "Width". */
+  widthMm: number;
+  lengthMm: number;
+};
 
 export interface ScrapDefaults {
   costPerKg: number;
