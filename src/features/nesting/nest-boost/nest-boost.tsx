@@ -3800,6 +3800,9 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
               )}
             </h3>
             <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setManualOpen(true)} title="Type a part in: rectangle, triangle, trapezoid, circle, a flattened cone / cylinder / cylinder part or an arc strip">
+                <Shapes /> Add part by dimensions
+              </Button>
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="On: changing the length also changes the width (and the other way round) so the shape and its holes keep their proportions. Off: only the one you type changes.">
                 <Checkbox checked={keepRatio} onCheckedChange={(v) => setKeepRatio(v === true)} />
                 Keep proportions

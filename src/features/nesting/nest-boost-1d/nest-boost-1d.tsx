@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EmptyPanel, KpiTile, PaneTabs, Panel, stepStates, WorkflowStepper, WorkspaceHeader, type WorkflowStep } from "../ui/workspace-ui";
 import {
@@ -253,6 +254,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
   // the whole list of layout drawings can be folded away with one button; a new optimization shows it again
   const [layoutsHidden, setLayoutsHidden] = React.useState(false);
 
+  const [addPartOpen, setAddPartOpen] = React.useState(false); // "Add part" pop-up of the Parts & quantities list
   const [pieceForm, setPieceForm] = React.useState<{ name: string; profile: string; material: string; length: string; qty: string; partType: PartType1D }>({
     name: "", profile: "", material: "", length: "", qty: "1", partType: DEFAULT_PART_TYPE_1D,
   });
@@ -313,11 +315,11 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     }
   };
 
-  const addPieceRow = () => {
+  const addPieceRow = (): boolean => {
     const length = Number(pieceForm.length);
     if (!(length > 0)) {
       setStatus("Enter a cut length in mm for the part.");
-      return;
+      return false;
     }
     const nextPieces = addPiece(
       piecesRef.current,
@@ -329,6 +331,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
     ensureSourcesFor(nextPieces);
     setPieceForm((f) => ({ ...f, name: "", length: "", qty: "1" }));
     setStatus("");
+    return true;
   };
 
   /** "Replace" on import: drops the current parts (the stock rows stay) and numbers the new ones from #1 again. */
@@ -1050,6 +1053,9 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                   />
                 </label>
               </Button>
+              <Button variant="secondary" size="sm" onClick={() => { setStatus(""); setAddPartOpen(true); }} title="Type a part in a pop-up: name, type, profile, material, length and quantity">
+                <Plus /> Add part
+              </Button>
               {(pieces.length > 0 || sources.length > 0) && (
                 <Button variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirmReset(true)}>
                   <Trash2 /> Reset all
@@ -1291,6 +1297,50 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
           </div>
         </div>
       </div>
+
+      <Dialog open={addPartOpen} onOpenChange={setAddPartOpen}>
+        <DialogContent className="max-h-[92vh] w-[calc(100vw-1rem)] max-w-lg overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Add part</DialogTitle>
+            <DialogDescription>Type the part (cut length in mm) and it is added to the list, ready to nest.</DialogDescription>
+          </DialogHeader>
+          <div
+            className="grid grid-cols-2 gap-3"
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (addPieceRow()) setAddPartOpen(false); } }}
+          >
+            <label className="col-span-2 space-y-1 text-xs font-medium">
+              Name
+              <Input autoFocus placeholder="Name" value={pieceForm.name} onChange={(e) => setPieceForm((f) => ({ ...f, name: e.target.value }))} />
+            </label>
+            <div className="space-y-1 text-xs font-medium">
+              Type
+              <div><TypeSelect value={pieceForm.partType} onChange={(v) => setPieceForm((f) => ({ ...f, partType: v }))} /></div>
+            </div>
+            <label className="space-y-1 text-xs font-medium">
+              Profile
+              <Input placeholder="e.g. IPE120" value={pieceForm.profile} onChange={(e) => setPieceForm((f) => ({ ...f, profile: e.target.value }))} />
+            </label>
+            <label className="space-y-1 text-xs font-medium">
+              Material
+              <Input placeholder="e.g. S235" value={pieceForm.material} onChange={(e) => setPieceForm((f) => ({ ...f, material: e.target.value }))} />
+            </label>
+            <label className="space-y-1 text-xs font-medium">
+              Length (mm)
+              <Input type="number" min={0} placeholder="Length" value={pieceForm.length} onChange={(e) => setPieceForm((f) => ({ ...f, length: e.target.value }))} />
+            </label>
+            <label className="space-y-1 text-xs font-medium">
+              Qty
+              <Input type="number" min={1} placeholder="Qty" value={pieceForm.qty} onChange={(e) => setPieceForm((f) => ({ ...f, qty: e.target.value }))} />
+            </label>
+          </div>
+          {status && <p className="text-xs text-destructive">{status}</p>}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setAddPartOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => { addPieceRow(); }}><Plus /> Add &amp; keep open</Button>
+            <Button onClick={() => { if (addPieceRow()) setAddPartOpen(false); }}><Plus /> Add part</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={pendingRemovePiece !== null}
