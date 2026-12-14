@@ -17,7 +17,6 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { toast } from "sonner";
 import { PART_LIST_FILE_ACCEPT, partListFileKind } from "./part-list-file";
 import { EXCEL_TEMPLATE_URL } from "./excel-import-dialog";
-import { PartForm } from "./part-form";
 import { AddPartDialog } from "./add-part-dialog";
 import { DxfImportDialog } from "./dxf-import-dialog";
 import { CsvImportDialog } from "./csv-import-dialog";
@@ -36,10 +35,9 @@ import {
   type Lookups, type PartListRow, type SortState, type TabId,
 } from "./part-table-model";
 import type { GroupingsData } from "@/server/services/part-grouping.service";
-import type { PartType, TakeoffDrawingRow, TakeoffPartRow } from "./types";
+import type { TakeoffDrawingRow, TakeoffPartRow } from "./types";
 
 const TAB_ICON: Record<TabId, React.ComponentType<{ className?: string }>> = { "2D": Layers, "1D": Ruler, ACC: Bolt };
-const NEW_PART_TYPE: Record<TabId, PartType> = { "2D": "PLATE", "1D": "HOT_ROLLED", ACC: "ACCESSORY" };
 
 export function PartsGrid({
   projectId, drawings, filteredDrawings, filters, onFiltersChange, canCreate, canDelete, onChanged, groupings = null, onGroupingsChanged, header,
@@ -569,26 +567,15 @@ export function PartsGrid({
         </>
       )}
 
-      {canCreate && form.drawingId && !form.editing && (
-        // adding a part: the "Add part by dimensions" window (shape picker + every field of the old Add Item form)
+      {canCreate && form.drawingId && (
+        // add and edit both use the "Add part by dimensions" window
         <AddPartDialog
-          open={form.open}
-          onOpenChange={(v) => setForm((s) => ({ ...s, open: v }))}
-          drawingId={form.drawingId}
-          nextItemNo={nextItemNoOf(form.drawingId)}
-          tab={tab}
-          onSaved={onChanged}
-        />
-      )}
-
-      {canCreate && form.drawingId && form.editing && (
-        <PartForm
           open={form.open}
           onOpenChange={(v) => setForm((s) => ({ ...s, open: v }))}
           drawingId={form.drawingId}
           editing={form.editing}
           nextItemNo={nextItemNoOf(form.drawingId)}
-          defaultPartType={NEW_PART_TYPE[tab]}
+          tab={tab}
           onSaved={onChanged}
         />
       )}

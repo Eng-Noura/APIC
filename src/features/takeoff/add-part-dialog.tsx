@@ -1,7 +1,7 @@
 "use client";
 // The one way to add a part to the Part List: the same "Add part by dimensions" dialog the 2D nest uses (pick a shape, type its
 // size in mm, see it drawn), plus every field the old "Add Item" form had (Item No., Side, Paint, Pos. no., Remark, the area
-// formula, other cut-outs and the equation preview). 1D (section / pipe) and Accessories use the same window with their own fields.
+// formula, cut-outs and the equation preview). The same window also edits a part. 1D (section / pipe) and Accessories use the same window with their own fields.
 import * as React from "react";
 import { Circle as CircleIcon, Loader2, Lock, Pencil, Plus, Sigma, Square, Triangle as TriangleIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { buildDefaultAreaFormula, computeTakeoffPart, explainTakeoffPart } from 
 import { buildManualShape, manualPartName, type ManualShape } from "@/features/nesting/nest-boost/engine";
 import { shapeToPart, type ShapeName } from "./parts-excel";
 import { useSteelSections } from "./use-steel-sections";
-import type { PartSide, PartType } from "./types";
+import type { PartSide, PartType, TakeoffPartRow } from "./types";
 
 type Tab = "2D" | "1D" | "ACC";
 type ShapeInput = Parameters<typeof shapeToPart>[2];
@@ -44,7 +44,7 @@ interface F {
   itemNo: string; description: string; material: string; qty: string; side: PartSide; paintSides: "1" | "2"; posNo: string; remark: string;
   thk: string;
   // 2D shapes (mm)
-  shape: ShapeName;
+  shape: ShapeName | "Custom"; // "Custom" = a stored plate whose area formula is not a plain shape: its formula is kept
   length: string; width: string; a: string; b: string; angle: string; d1: string; d2: string; height: string; height2: string; radius: string;
   cpBy: "Chord" | "Arc" | "Angle" | "Slope"; cpCut: boolean; cpValue: string;
   hasHole: boolean; hole: string; cutouts: string;
@@ -56,12 +56,45 @@ interface F {
   unit: string; unitWeight: string;
 }
 
-const emptyForm = (itemNo: number, shape: ShapeName = "Rectangle", kind1d: F["kind1d"] = "HOT_ROLLED"): F => ({
+const emptyForm = (itemNo: number, shape: F["shape"] = "Rectangle", kind1d: F["kind1d"] = "HOT_ROLLED"): F => ({
   itemNo: String(itemNo), description: "", material: "", qty: "1", side: "EXTERNAL", paintSides: "2", posNo: "", remark: "", thk: "",
   shape, length: "", width: "", a: "", b: "", angle: "90", d1: "", d2: "", height: "", height2: "", radius: "",
   cpBy: "Chord", cpCut: false, cpValue: "", hasHole: false, hole: "", cutouts: "",
   kind1d, profile: "", hrLength: "", kgPerM: "", paintPerM: "", od: "", pipeLength: "", unit: "pcs", unitWeight: "",
 });
+
+const tabOfType = (t: PartType): Tab => (t === "PLATE" || t === "CONE" ? "2D" : t === "ACCESSORY" ? "ACC" : "1D");
+const mmStr = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? String(Number((v * 1000).toPrecision(10))) : "");
+const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+
+/** The form filled from a stored part (sizes are stored in metres, the form uses mm). */
+function fromPart(part: TakeoffPartRow): { f: F; override: string | null } {
+  const g = (part.geometry ?? {}) as Record<string, unknown>;
+  const f = emptyForm(part.itemNo);
+  f.description = part.description; f.material = part.material ?? ""; f.qty = String(part.qty); f.side = part.side;
+  f.paintSides = part.paintSides === 1 ? "1" : "2"; f.posNo = part.posNo ?? ""; f.remark = part.remark ?? "";
+  f.thk = part.thicknessMm != null ? String(part.thicknessMm) : "";
+  let override: string | null = null;
+  const customFormula = () => {
+    const stored = (part.areaFormula ?? "").trim();
+    if (stored && stored !== buildDefaultAreaFormula(part.partType, part.geometry).trim()) override = part.areaFormula;
+  };
+  if (part.partType === "PLATE") {
+    f.length = mmStr(g.length); f.width = mmStr(g.width); f.cutouts = str(g.cutoffFormula);
+    customFormula();
+    f.shape = override !== null ? "Custom" : "Rectangle";
+  } else if (part.partType === "CONE") {
+    f.shape = "Cone"; f.d1 = mmStr(g.d1); f.d2 = mmStr(g.d2); f.height = mmStr(g.height);
+    customFormula();
+  } else if (part.partType === "PIPE") {
+    f.kind1d = "PIPE"; f.od = mmStr(g.od); f.pipeLength = mmStr(g.length);
+  } else if (part.partType === "HOT_ROLLED") {
+    f.profile = str(g.profile); f.hrLength = mmStr(g.length); f.kgPerM = str(g.weightPerMeter); f.paintPerM = str(g.paintAreaPerMeter);
+  } else {
+    f.unit = str(g.unit) || "pcs"; f.unitWeight = str(g.unitWeightKg);
+  }
+  return { f, override };
+}
 
 const nOrNull = (v: string): number | null => (v.trim() === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const nOrNaN = (v: string) => (v.trim() === "" ? NaN : Number(v));
@@ -95,6 +128,7 @@ function shapeInput(f: F): ShapeInput {
 function toManual(f: F): ManualShape {
   const hole = f.hasHole ? nOrNaN(f.hole) : 0;
   switch (f.shape) {
+    case "Custom": return { kind: "rect", w: nOrNaN(f.length), h: nOrNaN(f.width) };
     case "Rectangle": return { kind: "rect", w: nOrNaN(f.length), h: nOrNaN(f.width), hole };
     case "Triangle": return { kind: "triangle", a: nOrNaN(f.a), b: nOrNaN(f.b), angle: nOrNaN(f.angle), hole };
     case "Trapezoid": return { kind: "trapezoid", a: nOrNaN(f.a), b: nOrNaN(f.b), h: nOrNaN(f.height), hole };
@@ -111,11 +145,25 @@ function build(f: F, tab: Tab): Built {
   const qty = Number(f.qty);
   if (!(qty >= 1)) return { problem: "Quantity must be 1 or more." };
   if (tab === "2D") {
+    const cutRaw = f.cutouts.trim();
+    const cutIsFormula = cutRaw !== "" && !Number.isFinite(Number(cutRaw)); // e.g. PI()*0.15^2
+    let name: string = f.shape;
+    try { name = manualPartName(toManual(f)); } catch { /* keep the shape name */ }
+    name = `${name}${nOrNull(f.thk) ? ` x ${f.thk}` : ""}`;
+    if (f.shape === "Custom") {
+      const thk = nOrNull(f.thk), len = nOrNull(f.length), wid = nOrNull(f.width);
+      if (!(thk && thk > 0)) return { problem: "Thk missing" };
+      if (!(len && len > 0 && wid && wid > 0)) return { problem: "Enter the length and the width (mm)." };
+      return { body: { partType: "PLATE", thicknessMm: thk, geometry: { width: m(wid), length: m(len), cutoffFormula: cutRaw || null }, areaFormula: null }, name };
+    }
+    if (cutIsFormula && f.shape !== "Rectangle") return { problem: "Type the cut-outs as a number (m²) — a formula works for a Rectangle only." };
     const r = shapeToPart(f.shape, nOrNull(f.thk), shapeInput(f));
     if (r.problem !== undefined) return { problem: r.problem };
-    let name = f.shape as string;
-    try { name = manualPartName(toManual(f)); } catch { /* keep the shape name */ }
-    return { body: r.body, name: `${name}${nOrNull(f.thk) ? ` x ${f.thk}` : ""}` };
+    if (cutIsFormula) {
+      const have = (r.body.geometry.cutoffFormula as string | null) || "";
+      r.body.geometry = { ...r.body.geometry, cutoffFormula: [have, cutRaw].filter(Boolean).join("+") };
+    }
+    return { body: r.body, name };
   }
   if (tab === "1D") {
     if (f.kind1d === "HOT_ROLLED") {
@@ -138,15 +186,19 @@ function build(f: F, tab: Tab): Built {
 }
 
 export function AddPartDialog({
-  open, onOpenChange, drawingId, nextItemNo, tab, onSaved,
+  open, onOpenChange, drawingId, nextItemNo, tab: tabProp, editing = null, onSaved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   drawingId: string;
   nextItemNo: number;
+  /** the Part List table a new part is added from (an edited part keeps its own kind) */
   tab: Tab;
+  /** a part to change: the same window opens filled in, and Save changes updates it */
+  editing?: TakeoffPartRow | null;
   onSaved: () => void;
 }) {
+  const tab: Tab = editing ? tabOfType(editing.partType) : tabProp;
   const [f, setF] = React.useState<F>(() => emptyForm(nextItemNo));
   const [busy, setBusy] = React.useState(false);
   const [showEq, setShowEq] = React.useState(false);
@@ -157,11 +209,17 @@ export function AddPartDialog({
 
   React.useEffect(() => {
     if (!open) return;
-    setF(emptyForm(nextItemNo));
+    if (editing) {
+      const r = fromPart(editing);
+      setF(r.f);
+      setFormulaOverride(r.override);
+    } else {
+      setF(emptyForm(nextItemNo));
+      setFormulaOverride(null);
+    }
     setShowEq(false);
-    setFormulaOverride(null);
     setFormulaUnlocked(false);
-  }, [open, nextItemNo, tab]);
+  }, [open, nextItemNo, tabProp, editing]);
 
   // a typed profile that is in the section library fills in its weight (and paint area)
   function setProfile(value: string) {
@@ -171,7 +229,7 @@ export function AddPartDialog({
 
   const built = build(f, tab);
   const ok = !("problem" in built);
-  const noHole = f.shape === "Cone" || f.shape === "Cylinder" || f.shape === "Arc" || f.shape === "Cylinder part";
+  const noHole = f.shape === "Custom" || f.shape === "Cone" || f.shape === "Cylinder" || f.shape === "Arc" || f.shape === "Cylinder part";
   const touched = [f.length, f.width, f.a, f.b, f.d1, f.d2, f.height, f.radius, f.cpValue, f.thk, f.profile, f.hrLength, f.od, f.pipeLength].some((v) => v.trim() !== "");
 
   // numbers of the equation preview
@@ -199,19 +257,19 @@ export function AddPartDialog({
     const description = f.description.trim() || built.name;
     if (!description) { toast.error("Enter a description for the accessory."); return; }
     setBusy(true);
-    const res = await fetch("/api/takeoff/parts", {
-      method: "POST",
+    const res = await fetch(editing ? `/api/takeoff/parts/${editing.id}` : "/api/takeoff/parts", {
+      method: editing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         drawingId, itemNo: Number(f.itemNo) || 0, description, material: f.material.trim() || null, side: f.side, qty: Math.round(Number(f.qty)),
-        paintSides: f.paintSides === "1" ? 1 : 2, buyWeightKg: null, posNo: f.posNo.trim() || null, remark: f.remark.trim() || null,
+        paintSides: f.paintSides === "1" ? 1 : 2, buyWeightKg: editing && tab !== "ACC" ? editing.buyWeightKg : null, posNo: f.posNo.trim() || null, remark: f.remark.trim() || null,
         partType: built.body.partType, thicknessMm: built.body.thicknessMm, geometry: built.body.geometry,
         areaFormula: noSheet ? null : (formulaOverride?.trim() || built.body.areaFormula),
       }),
     }).catch(() => null);
     setBusy(false);
-    if (!res?.ok) { toast.error("Failed to add the part"); return; }
-    toast.success(`Part added — ${description}`);
+    if (!res?.ok) { toast.error(editing ? "Failed to update the part" : "Failed to add the part"); return; }
+    toast.success(editing ? `Part updated — ${description}` : `Part added — ${description}`);
     onSaved();
     if (keepOpen) {
       setF((p) => ({ ...emptyForm(Number(p.itemNo) + 1, p.shape, p.kind1d), thk: p.thk, material: p.material, side: p.side, paintSides: p.paintSides, unit: p.unit, qty: "1" }));
@@ -220,8 +278,8 @@ export function AddPartDialog({
     } else onOpenChange(false);
   }
 
-  const title = tab === "2D" ? "Add part by dimensions" : tab === "1D" ? "Add section / pipe" : "Add accessory";
-  const desc = tab === "2D" ? "Pick the shape and type its size (mm) — it is added to the Part List with its area, weight and paint area worked out."
+  const title = editing ? "Edit part" : tab === "2D" ? "Add part by dimensions" : tab === "1D" ? "Add section / pipe" : "Add accessory";
+  const desc = editing ? "Change the size or any other field — the area, weight and paint area are worked out again." : tab === "2D" ? "Pick the shape and type its size (mm) — it is added to the Part List with its area, weight and paint area worked out."
     : tab === "1D" ? "Type the profile (or pipe) and its cut length in mm." : "A bought-out item: priced per unit, not nested.";
 
   return (
@@ -232,6 +290,11 @@ export function AddPartDialog({
           <DialogDescription>{desc}</DialogDescription>
         </DialogHeader>
 
+        {tab === "2D" && f.shape === "Custom" && (
+          <p className="rounded-md border border-border bg-muted/30 p-2 text-xs text-muted-foreground">
+            This plate has its own area formula (shown below), so it is kept as it is. Pick a shape to work its area out from sizes instead.
+          </p>
+        )}
         {tab === "2D" && (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {SHAPE_BUTTONS.map(([k, icon]) => (
@@ -251,6 +314,12 @@ export function AddPartDialog({
         <div className={`grid grid-cols-1 gap-3 ${tab === "2D" ? "sm:grid-cols-[1fr_11.5rem]" : ""}`}>
           <div className="space-y-3">
             {/* ---------------- 2D sizes ---------------- */}
+            {tab === "2D" && f.shape === "Custom" && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Length (mm)"><NumInput autoFocus value={f.length} onChange={(v) => set("length", v)} /></Field>
+                <Field label="Width (mm)"><NumInput value={f.width} onChange={(v) => set("width", v)} /></Field>
+              </div>
+            )}
             {tab === "2D" && f.shape === "Rectangle" && (
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Length (mm)"><NumInput autoFocus value={f.length} onChange={(v) => set("length", v)} /></Field>
@@ -340,8 +409,8 @@ export function AddPartDialog({
               </div>
             )}
             {tab === "2D" && (
-              <Field label="Other cut-outs, total area per piece (m²) — optional">
-                <NumInput placeholder="Leave blank if there are none" value={f.cutouts} onChange={(v) => set("cutouts", v)} />
+              <Field label={`Other cut-outs, total area per piece (m²)${f.shape === "Rectangle" || f.shape === "Custom" ? " — a number or a formula, e.g. PI()*0.15^2" : ""} — optional`}>
+                <Input placeholder="Leave blank if there are none" value={f.cutouts} onChange={(e) => set("cutouts", e.target.value)} />
               </Field>
             )}
 
@@ -392,7 +461,10 @@ export function AddPartDialog({
             <div className="grid grid-cols-3 gap-2">
               {tab === "2D" && <Field label="Thickness (mm)"><NumInput value={f.thk} onChange={(v) => set("thk", v)} /></Field>}
               <Field label="Material"><Input type="text" placeholder="e.g. S235" value={f.material} onChange={(e) => set("material", e.target.value)} /></Field>
-              <Field label="Quantity"><Input type="number" min={1} step={1} value={f.qty} onChange={(e) => set("qty", e.target.value)} /></Field>
+              <Field label="Quantity">
+                <Input type="number" min={1} step={1} value={f.qty} disabled={!!editing?.groupId} onChange={(e) => set("qty", e.target.value)} />
+                {editing?.groupId && <span className="text-[11px]">From the assembly: {editing.qtyPerAssembly} per assembly</span>}
+              </Field>
               {tab !== "2D" && <Field label="Item No."><Input type="number" value={f.itemNo} onChange={(e) => set("itemNo", e.target.value)} /></Field>}
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -494,9 +566,9 @@ export function AddPartDialog({
 
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="outline" disabled={!ok || busy} onClick={() => void save(true)} title="Add this part and keep the window open for the next one">Add &amp; add another</Button>
+          {!editing && <Button variant="outline" disabled={!ok || busy} onClick={() => void save(true)} title="Add this part and keep the window open for the next one">Add &amp; add another</Button>}
           <Button disabled={!ok || busy} onClick={() => void save(false)}>
-            {busy ? <Loader2 className="animate-spin" /> : <Plus />} Add part
+            {busy ? <Loader2 className="animate-spin" /> : editing ? null : <Plus />} {editing ? "Save changes" : "Add part"}
           </Button>
         </DialogFooter>
       </DialogContent>
