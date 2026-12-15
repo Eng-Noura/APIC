@@ -96,6 +96,7 @@ import {
   type Sheet,
   type SheetSource2D,
 } from "./engine";
+import { copyGroup } from "./duplicate";
 
 const DEFAULT_MSG =
   "SolidWorks: export the flat pattern / drawing to DXF (File → Save As → DXF). .sldprt can't be read directly.";
@@ -2168,9 +2169,9 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
       toast.info("A segmented part can't be duplicated — undo its segmentation first.");
       return;
     }
-    const copy: Group = { ...gs[i], id: counters.current.id++, sn: ++counters.current.sn };
+    const copy = copyGroup(gs[i], counters.current.id++, ++counters.current.sn, gs.map((x) => x.name));
     setG([...gs.slice(0, i + 1), copy, ...gs.slice(i + 1)]);
-    setMsg(`Part #${snText(gs[i])} duplicated as #${copy.sn} — set its own thickness / material / quantity.`);
+    setMsg(`Part #${snText(gs[i])} duplicated as #${copy.sn} ("${copy.name}") — it is a separate part now: set its own thickness / material / quantity.`);
   };
 
   /** Duplicates several parts at once (each copy goes right under its original). */
@@ -2183,7 +2184,7 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
       out.push(x);
       if (want.has(x.id) && x.seg) skippedSeg = true;
       else if (want.has(x.id)) {
-        const copy: Group = { ...x, id: counters.current.id++, sn: ++counters.current.sn };
+        const copy = copyGroup(x, counters.current.id++, ++counters.current.sn, [...groupsRef.current, ...out].map((o) => o.name));
         out.push(copy);
         made.push(copy.id);
       }
