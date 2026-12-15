@@ -6,13 +6,18 @@
 // server or database involved.
 
 /** What a part is made of, so it can be told apart in the list (plate strip, rolled section, pipe). */
-export type PartType1D = "PLATE" | "HOT_ROLLED" | "PIPE";
+export type PartType1D = "FLAT_BAR" | "BAR" | "HOT_ROLLED" | "PIPE";
 
-export const PART_TYPES_1D: { value: PartType1D; label: string }[] = [
-  { value: "HOT_ROLLED", label: "Hot rolled" },
-  { value: "PLATE", label: "Plate" },
-  { value: "PIPE", label: "Pipe" },
+/** The 1D types. Everything else (plates, cones, ...) is nested in 2D. The type decides how weight and area are worked out. */
+export const PART_TYPES_1D: { value: PartType1D; label: string; hint: string }[] = [
+  { value: "FLAT_BAR", label: "Flat bar", hint: "width x thickness, e.g. 125x50" },
+  { value: "BAR", label: "Bar", hint: "round Ø20, or square / rectangular 25x25" },
+  { value: "HOT_ROLLED", label: "Hot rolled", hint: "IPE200, UPN120, HEA200 ..." },
+  { value: "PIPE", label: "Pipe", hint: "PIPE OD60.3x3.2" },
 ];
+
+/** Saved nests from before the types were split call a flat bar "PLATE". */
+export const typeOf1D = (t: unknown): PartType1D => (t === "PLATE" || t === "FLAT_BAR" ? "FLAT_BAR" : t === "BAR" || t === "PIPE" ? t : "HOT_ROLLED");
 
 export const DEFAULT_PART_TYPE_1D: PartType1D = "HOT_ROLLED";
 
@@ -28,7 +33,7 @@ export interface Piece1D {
   /** Cut length in mm. */
   length: number;
   qty: number;
-  /** Plate / hot rolled / pipe (missing = hot rolled). */
+  /** Flat bar / bar / hot rolled / pipe (missing = hot rolled; an old "PLATE" reads as a flat bar). */
   partType?: PartType1D;
   /** Id of the Part List part this piece was sent from. Such a piece stands for exactly that part (it is never merged
    *  with another row), and Part List never takes it back as a new part. */
@@ -164,7 +169,7 @@ export function addPiece(
       (wantName === "" || nm(p.name) === wantName) &&
       p.profile === profile &&
       p.material === material &&
-      (p.partType ?? DEFAULT_PART_TYPE_1D) === partType &&
+      typeOf1D(p.partType) === typeOf1D(partType) &&
       Math.abs(p.length - length) < 0.05,
   );
   if (m) out[out.indexOf(m)] = { ...m, qty: m.qty + qty };

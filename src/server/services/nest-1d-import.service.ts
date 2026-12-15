@@ -35,7 +35,7 @@ export interface Nest1DImportItem extends PieceOverrides {
   material: string;
   lengthMm: number;
   qty: number;
-  partType: "HOT_ROLLED" | "PIPE";
+  partType: "FLAT_BAR" | "BAR" | "HOT_ROLLED" | "PIPE";
 }
 export interface Nest1DItemResult { index: number; ok: boolean; skipped?: boolean; error?: string }
 
@@ -84,15 +84,12 @@ export async function importMissingNestPieces(projectId: string, userId: string)
 
   const warnings: string[] = [];
   const todo: { piece: NestPiece; draft: PartDraft }[] = [];
-  let plates = 0;
   for (const piece of pieces) {
     if (linked.has(piece.id) || isFromPartList(piece, labels)) continue;
-    if (piece.partType === "PLATE") { plates++; continue; }
     const built = buildPartFromPiece(piece);
     if (built.ok) todo.push({ piece, draft: built.draft });
     else warnings.push(`${pieceLabel(piece)}: ${built.reason}`);
   }
-  if (plates) warnings.push(`${plates} plate piece(s) in the 1D nest were left out — plates are taken from the 2D nest`);
   if (!todo.length) return { ...none, warnings };
 
   const target = drawings.find((d) => d.drawingNumber === NESTING_1D_DRAWING);

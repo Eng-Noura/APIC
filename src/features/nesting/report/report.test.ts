@@ -79,23 +79,37 @@ describe("2D report", () => {
     expect((c.getCell(4).value as { result: number }).result).toBe(50);
   });
 
-  it("lists the strip cut off a trimmed sheet as a leftover that can be used later", async () => {
+  it("buys a trimmed sheet at its cut size (not the full stock sheet with a leftover strip)", async () => {
     const S: Settings = { W: 6000, H: 1500, mg: 5, gp: 5, cell: 5, ro: 2, x0: 0, GW: 0, GH: 0 };
     const g: Group = { id: 1, sn: 1, name: "Plate A", qty: 1, th: 6, material: "S235", outer: [], holes: [], w: 500, h: 400, area: 200000, per: 0 };
-    const sheet = { items: [{ g, rot: 0, x: 0, y: 0 }], th: 6, material: "S235", used: 0, W: 4533, H: 1500, stockW: 6000, stockH: 1500 };
-    const raw = rawRows2D({ sheets: [sheet, { ...sheet }], un: [], skip: [] }, S);
-    expect(raw).toHaveLength(1);
-    expect(raw[0].source).toBe("sheet 6000x1500x6 · S235");
-    expect(raw[0].qty).toBe(2);
-    expect(raw[0].remain).toBe("1467×1500 ×2 mm");
-    expect(raw[0].utilPct + raw[0].reusePct + raw[0].scrapPct).toBeCloseTo(100, 1);
-    expect(raw[0].buyKg).toBe(round(2 * 9 * 6 * 7.85, 2));
+    const trimmed = { items: [{ g, rot: 0, x: 0, y: 0 }], th: 6, material: "S235", used: 0, W: 4533, H: 1500, stockW: 6000, stockH: 1500 };
+    const full = { ...trimmed, W: 6000 };
+    const raw = rawRows2D({ sheets: [trimmed, { ...trimmed }, full], un: [], skip: [] }, S);
+    expect(raw).toHaveLength(2);
+    const a = raw.find((r) => r.source.startsWith("sheet 6000"))!, b = raw.find((r) => r.source.startsWith("sheet 4533"))!;
+    expect(a.source).toBe("sheet 6000x1500x6 · S235");
+    expect(a.qty).toBe(1);
+    expect(b.source).toBe("sheet 4533x1500x6 · S235");
+    expect(b.qty).toBe(2);
+    expect(b.remain).toBe("");
+    expect(b.utilPct + b.reusePct + b.scrapPct).toBeCloseTo(100, 1);
+    expect(b.buyKg).toBe(round(2 * 4.5 * 1.5 * 6 * 7.85 * 1.0 * (4533 / 4500), 2));
   });
+
+  it("weight and area follow the piece's TYPE, not its name", () => {
+    expect(weightPerMeterOf("FLAT_BAR", "50*125")).toBeCloseTo(50 * 125 * 0.00785, 5);
+    expect(areaPerMeterOf("FLAT_BAR", "50*125")).toBeCloseTo((2 * 175) / 1000, 5);
+    expect(weightPerMeterOf("BAR", "25x25")).toBeCloseTo(25 * 25 * 0.00785, 5);
+    expect(weightPerMeterOf("BAR", "Ø20")).toBeCloseTo(Math.PI * 100 * 0.00785, 4);
+    expect(weightPerMeterOf("PIPE", "PIPE OD60x3")).toBeCloseTo(Math.PI * 57 * 3 * 0.00785, 4);
+    expect(weightPerMeterOf("HOT_ROLLED", "50*125")).toBeNull(); // hot rolled is looked up, never guessed from a size
+  });
+
 });
 
 import { buildReportCombined, REPORT_TABS } from "./report-combined";
 import { costTotalRow } from "./raw-material";
-import { profileAreaPerMeter, profileWeightPerMeter } from "./profile-weight";
+import { areaPerMeterOf, profileAreaPerMeter, profileWeightPerMeter, weightPerMeterOf } from "./profile-weight";
 import type { PartListInput } from "./part-list-tabs";
 import type { TakeoffPartRow } from "@/features/takeoff/types";
 

@@ -31,7 +31,7 @@ async function importable1DIds(projectId: string, pieces: ReturnType<typeof pars
     select: { drawingNumber: true, parts: { select: { itemNo: true, description: true } } },
   });
   const labels = labelSet(drawings.flatMap((d) => d.parts.map((p) => partListLabel(d.drawingNumber, p.itemNo, p.description))));
-  return new Set(pieces.filter((p) => p.partType !== "PLATE" && !isFromPartList(p, labels)).map((p) => p.id));
+  return new Set(pieces.filter((p) => !isFromPartList(p, labels)).map((p) => p.id));
 }
 
 async function buildPlan(projectId: string, kind: NestKind) {

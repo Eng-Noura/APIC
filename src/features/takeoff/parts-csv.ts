@@ -114,7 +114,8 @@ export function parseTakeoffCsv(text: string, opts: { defaultAccessory?: boolean
 
     const typeCell = parsePartType(get("partType"));
     // Only 1D-style types belong here; a plate row means the user should use a DXF.
-    if (typeCell === "PLATE") { errors.push(`Row ${i + 1}: plates are imported from DXF files, not CSV`); continue; }
+    const rawType = norm(get("partType"));
+    if (rawType === "plate" || rawType === "pl") { errors.push(`Row ${i + 1}: plates are imported from DXF files, not CSV`); continue; }
     const partType: CsvPartType = typeCell === "PIPE" ? "PIPE" : "HOT_ROLLED";
     const description = get("description");
     const sideCell = norm(get("side"));

@@ -107,7 +107,6 @@ export function Nesting1DImportDialog({
   const blocked = (r: Row): string | null => {
     if (r.status === "done") return null;
     if (isFromPartList(r, labels)) return "Came from the Part List";
-    if (r.partType === "PLATE") return "Plate — use 2D Nesting";
     if (source === "project" && linkedIds.has(r.id)) return "Already in Part List";
     if (taken.has(pieceDescription(r).toLowerCase())) return "Already in drawing";
     return null;
@@ -147,7 +146,7 @@ export function Nesting1DImportDialog({
           // only the project's own nest can be synced later; a history entry has no link to this project
           ...(source === "project" ? { nestPartId: r.id } : {}),
           name: r.name, profile: r.profile, material: r.material, lengthMm: r.lengthMm, qty: r.qty,
-          partType: r.partType === "PIPE" ? "PIPE" : "HOT_ROLLED",
+          partType: r.partType,
           ...overrides(r),
         })),
       }),
@@ -291,7 +290,7 @@ export function Nesting1DImportDialog({
                                 onChange={(e) => patch(r.id, { thk: e.target.value })}
                               />
                             </div>
-                          ) : r.partType === "PLATE" ? (
+                          ) : r.partType === "FLAT_BAR" ? (
                             <span className="text-muted-foreground">—</span>
                           ) : (
                             <Input

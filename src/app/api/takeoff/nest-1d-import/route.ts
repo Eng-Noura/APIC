@@ -12,7 +12,7 @@ const itemSchema = z.object({
   material: z.string().max(100),
   lengthMm: z.number().positive(),
   qty: z.number().int().positive(),
-  partType: z.enum(["HOT_ROLLED", "PIPE"]),
+  partType: z.enum(["FLAT_BAR", "BAR", "HOT_ROLLED", "PIPE"]),
   // typed in by the person where the nest does not say (a profile that is not in the weight table, an unreadable pipe size)
   weightPerMeter: z.number().positive().optional(),
   odMm: z.number().positive().optional(),

@@ -57,19 +57,20 @@ export function collectSheetRows(result: OptResult, S: Settings): SheetRow[] {
   });
 }
 
-/** What to buy: one row per stock sheet size + thickness, with how it is used and which leftover strips can be kept. */
+/**
+ * What to buy: one row per sheet size + thickness. A sheet trimmed in the nest ("Cut size" / Fit to parts) is bought at its cut size,
+ * so 2 sheets of 12000x2500 and one trimmed to 6000x2500 are two rows, not three full sheets with a leftover strip.
+ */
 export function rawRows2D(result: OptResult, S: Settings): RawRow[] {
   const by = new Map<string, { th: number; SW: number; SH: number; material: string; qty: number; used: number; reuse: number; strips: string[] }>();
   for (const sh of result.sheets) {
     const SW = Math.round(sh.stockW ?? S.W), SH = Math.round(sh.stockH ?? S.H);
     const Wc = Math.round(sh.W ?? SW), Hc = Math.round(sh.H ?? SH);
-    const k = `${sh.material || ""}|${sh.th}|${SW}x${SH}`;
-    const e = by.get(k) ?? { th: sh.th, SW, SH, material: sh.material || "", qty: 0, used: 0, reuse: 0, strips: [] };
+    void SW; void SH;
+    const k = `${sh.material || ""}|${sh.th}|${Wc}x${Hc}`;
+    const e = by.get(k) ?? { th: sh.th, SW: Wc, SH: Hc, material: sh.material || "", qty: 0, used: 0, reuse: 0, strips: [] };
     e.qty += 1;
     e.used += sh.items.reduce((t, it) => t + it.g.area, 0) / 1e6;
-    // the part of the stock sheet that is not needed comes off as full-size strips (right strip, then the top strip of what is left)
-    if (SW - Wc >= MIN_REMAIN_MM) { e.strips.push(`${SW - Wc}×${SH}`); e.reuse += ((SW - Wc) * SH) / 1e6; }
-    if (SH - Hc >= MIN_REMAIN_MM) { e.strips.push(`${Wc}×${SH - Hc}`); e.reuse += (Wc * (SH - Hc)) / 1e6; }
     by.set(k, e);
   }
   return [...by.values()]

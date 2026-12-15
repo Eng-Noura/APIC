@@ -3,6 +3,9 @@ import type { TakeoffDrawingRow, TakeoffPartRow } from "@/features/takeoff/types
 import { assemblyLabels, type Lists } from "@/features/takeoff/parts-export";
 import { addKeyValues, addTable, round, stamp, type Cell, type Col } from "./excel-common";
 import type { AccessoryRow } from "./raw-material";
+import type { Piece1D } from "../nest-boost-1d/engine";
+import { isBarPlate } from "../part-routing";
+import { areaPerMeterOf, normalizeBarKind, weightPerMeterOf } from "./profile-weight";
 
 /** The project's Part List, as the report needs it: every drawing with its parts + the assembly / scope / work-order lists. */
 export interface PartListInput {
@@ -50,8 +53,8 @@ function context(input: PartListInput): Ctx {
 }
 
 /** Parts of the given types, in assembly order, then POS, then item number. */
-function select(input: PartListInput, ctx: Ctx, types: TakeoffPartRow["partType"][]): TakeoffPartRow[] {
-  const all = input.drawings.flatMap((d) => d.parts).filter((p) => types.includes(p.partType));
+function select(input: PartListInput, ctx: Ctx, types: TakeoffPartRow["partType"][], bars: "only" | "none" | "any" = "any"): TakeoffPartRow[] {
+  const all = input.drawings.flatMap((d) => d.parts).filter((p) => types.includes(p.partType) && (bars === "any" || (bars === "only") === isBarPlate(p)));
   const pos = (p: TakeoffPartRow) => p.posNo ?? "";
   return all.sort(
     (a, b) =>
@@ -85,7 +88,7 @@ const TOTAL_NOTE = "Quantities are totals for the whole project (assembly quanti
 /** Plates and cones — everything that is cut from sheet (the 2D nest). */
 export function addPlatesPartList(wb: ExcelJS.Workbook, input: PartListInput, projectName?: string): ExcelJS.Worksheet {
   const ctx = context(input);
-  const parts = select(input, ctx, ["PLATE", "CONE"]);
+  const parts = select(input, ctx, ["PLATE", "CONE"], "none");
   const rows: Cell[][] = parts.map((p) => {
     const geo = g(p);
     const cone = p.partType === "CONE";
@@ -117,13 +120,17 @@ export function addPlatesPartList(wb: ExcelJS.Workbook, input: PartListInput, pr
 }
 
 /** Hot-rolled sections, flat bars and pipes — everything that is cut from bars (the 1D nest). */
-export function addSectionsPartList(wb: ExcelJS.Workbook, input: PartListInput, projectName?: string): ExcelJS.Worksheet {
+export function addSectionsPartList(wb: ExcelJS.Workbook, input: PartListInput, projectName?: string, nestPieces: Piece1D[] = [], maps?: { weightPerMeter: Record<string, number>; areaPerMeter: Record<string, number> }): ExcelJS.Worksheet {
   const ctx = context(input);
-  const parts = select(input, ctx, ["HOT_ROLLED", "PIPE"]);
+  const parts = [...select(input, ctx, ["HOT_ROLLED", "PIPE"]), ...select(input, ctx, ["PLATE"], "only")];
+  // pieces typed straight into the 1D nest (not sent from the Part List) would otherwise be missing from the report
+  const inList = new Set(parts.map((p) => p.id));
+  const extra = nestPieces.filter((x) => !(x.partId && inList.has(x.partId)) && x.length > 0 && x.qty > 0);
   const rows: Cell[][] = parts.map((p) => {
     const geo = g(p);
     const pipe = p.partType === "PIPE";
-    const profile = pipe ? (mm(geo.od) ? `Ø${mm(geo.od)}${n(p.thicknessMm) > 0 ? ` × ${n(p.thicknessMm)}` : ""}` : "—") : dash(String(geo.profile ?? ""));
+    const bar = p.partType === "PLATE"; // a plate cut as a flat bar: width x thickness is its profile
+    const profile = bar ? `FB ${mm(geo.width) ?? "—"}${n(p.thicknessMm) > 0 ? `x${n(p.thicknessMm)}` : ""}` : pipe ? (mm(geo.od) ? `Ø${mm(geo.od)}${n(p.thicknessMm) > 0 ? ` × ${n(p.thicknessMm)}` : ""}` : "—") : dash(String(geo.profile ?? ""));
     const lengthM = n(geo.length);
     const qty = n(p.qty);
     const totalLen = lengthM * qty;
@@ -131,13 +138,30 @@ export function addSectionsPartList(wb: ExcelJS.Workbook, input: PartListInput, 
     const area = pipe ? n(p.totalArea) : n(p.paintAreaSqm);
     return [
       p.groupId ? ctx.label.get(p.groupId) ?? "—" : "—", dash(p.posNo), dash(p.description),
-      pipe ? "Pipe" : isFlatBar(profile) ? "Flat bar" : "Hot rolled", dash(p.material), profile, mm(geo.length),
+      pipe ? "Pipe" : bar || isFlatBar(profile) ? "Flat bar" : "Hot rolled", dash(p.material), profile, mm(geo.length),
       n(p.qtyPerAssembly) > 0 ? n(p.qtyPerAssembly) : null, qty,
       totalLen > 0 ? round(n(p.weightKg) / totalLen, 3) : null, round(totalLen, 3),
       per(area, qty, 4), round(area, 4), per(n(p.weightKg), qty, 3), round(n(p.weightKg), 3),
       ctx.scope(p), ctx.wo(p), dash(p.remark),
     ];
   });
+  // the nest-only pieces: weight and area from the profile name (flat bars from their size, others from the section library / Part List)
+  for (const x of extra) {
+    const kind = normalizeBarKind(x.partType);
+    const wpm = weightPerMeterOf(kind, x.profile, maps?.weightPerMeter);
+    const apm = areaPerMeterOf(kind, x.profile, maps?.areaPerMeter);
+    const lenM = x.length / 1000;
+    const totalLen = lenM * x.qty;
+    const wEach = wpm == null ? null : round(wpm * lenM, 3);
+    const aEach = apm == null ? null : round(apm * lenM, 4);
+    rows.push([
+      "— (1D nest only)", "—", dash(x.name), { FLAT_BAR: "Flat bar", BAR: "Bar", PIPE: "Pipe", HOT_ROLLED: "Hot rolled" }[kind],
+      dash(x.material), dash(x.profile), Math.round(x.length), null, x.qty,
+      wpm == null ? null : round(wpm, 3), round(totalLen, 3),
+      aEach, aEach == null ? null : round(aEach * x.qty, 3), wEach, wEach == null ? null : round(wEach * x.qty, 2),
+      "—", "—", "Typed in the 1D nest, not in the Part List",
+    ]);
+  }
   return sheet(
     wb, PART_LIST_SHEETS.sections, "Part list — Hot rolled, flat bars & pipes (1D)", projectName, rows.length,
     [

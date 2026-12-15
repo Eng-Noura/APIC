@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { barStats, type Piece1D, type Result1D, type Settings1D, type Source1D } from "../nest-boost-1d/engine";
-import { profileAreaPerMeter, profileWeightPerMeter } from "./profile-weight";
+import { areaPerMeterOf, normalizeBarKind, weightPerMeterOf, type BarKind } from "./profile-weight";
 import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell } from "./excel-common";
 import { addRawMaterialSheet, countText, split, type RawRow } from "./raw-material";
 
@@ -35,12 +35,14 @@ function layoutStats(result: Result1D, S: Settings1D) {
 
 /** What to buy: one row per profile + material + stock bar length, with how it is used and which leftovers can be kept. */
 export function rawRows1D(result: Result1D, S: Settings1D, weightPerMeter?: Record<string, number>, sources: Source1D[] = [], areaPerMeter?: Record<string, number>): RawRow[] {
-  const by = new Map<string, { profile: string; material: string; len: number; qty: number; parts: number; reuse: number; pieces: string[]; cost: number; rem: Map<number, number> }>();
+  const by = new Map<string, { kind: BarKind; profile: string; material: string; len: number; qty: number; parts: number; reuse: number; pieces: string[]; cost: number; rem: Map<number, number> }>();
   const costById = new Map(sources.map((q) => [q.id, q.cost]));
   for (const x of layoutStats(result, S)) {
     const src = x.b.sourceLength;
-    const k = `${x.b.profile}|${x.b.material}|${src}`;
-    const e: NonNullable<ReturnType<typeof by.get>> = by.get(k) ?? { profile: x.b.profile || "—", material: x.b.material || "", len: Math.round(src), qty: 0, parts: 0, reuse: 0, pieces: [], cost: 0, rem: new Map() };
+    // the TYPE of the piece (flat bar / bar / hot rolled / pipe) decides how its weight and area are worked out
+    const kind = normalizeBarKind(x.b.cuts[0]?.piece.partType);
+    const k = `${kind}|${x.b.profile}|${x.b.material}|${src}`;
+    const e: NonNullable<ReturnType<typeof by.get>> = by.get(k) ?? { kind, profile: x.b.profile || "—", material: x.b.material || "", len: Math.round(src), qty: 0, parts: 0, reuse: 0, pieces: [], cost: 0, rem: new Map() };
     e.cost += (costById.get(x.b.sourceId) ?? 0) * x.repeat;
     // a bar cut shorter than its stock length: the cut-off end is a leftover too
     const trimmed = src - x.L >= S.remnantMinLength ? src - x.L : 0;
@@ -57,9 +59,9 @@ export function rawRows1D(result: Result1D, S: Settings1D, weightPerMeter?: Reco
   return [...by.values()]
     .sort((a, b) => a.profile.localeCompare(b.profile) || a.material.localeCompare(b.material) || b.len - a.len)
     .map((e) => {
-      const wpm = profileWeightPerMeter(e.profile, weightPerMeter);
+      const wpm = weightPerMeterOf(e.kind, e.profile, weightPerMeter);
       const total = e.qty * e.len;
-      const apm = profileAreaPerMeter(e.profile, areaPerMeter);
+      const apm = areaPerMeterOf(e.kind, e.profile, areaPerMeter);
       return {
         kind: "1D" as const,
         source: `${e.profile}  L=${e.len}${e.material ? ` · ${e.material}` : ""}`,

@@ -28,7 +28,7 @@ describe("parseNestPieces", () => {
     expect(out.map((p) => p.id)).toEqual([1, 2, 3, 6]);
     expect(out[0]).toMatchObject({ name: "Beam", partType: "HOT_ROLLED", lengthMm: 3000, qty: 4, partId: null });
     expect(out[1].partType).toBe("PIPE");
-    expect(out[2].partType).toBe("PLATE");
+    expect(out[2].partType).toBe("FLAT_BAR"); // an old "PLATE" piece reads as a flat bar
   });
   it("skips qty 0, segments and rows without an id", () => {
     expect(out.some((p) => p.id === 4 || p.id === 5)).toBe(false);
@@ -62,7 +62,7 @@ describe("buildPartFromPiece", () => {
     expect(r).toMatchObject({ ok: true });
     if (!r.ok) throw new Error();
     expect(r.draft).toMatchObject({ partType: "HOT_ROLLED", qty: 4, thicknessMm: null, material: "S235", description: "Beam L=3000" });
-    expect(r.draft.geometry).toEqual({ profile: "IPE200", length: 3, weightPerMeter: 22.4 });
+    expect(r.draft.geometry).toMatchObject({ profile: "IPE200", length: 3, weightPerMeter: 22.4 });
   });
 
   it("flat bar weight is computed from its size (w × t × 0.00785)", () => {
@@ -110,9 +110,23 @@ describe("buildPartFromPiece", () => {
     expect(typed.draft).toMatchObject({ thicknessMm: 4, geometry: { od: 0.0889 } });
   });
 
-  it("plates are left to the 2D nest", () => {
-    const r = buildPartFromPiece(piece({ partType: "PLATE" }));
+  it("a flat bar becomes a plate cut as a bar: width and thickness from its size, nested in 1D", () => {
+    const r = buildPartFromPiece(piece({ partType: "FLAT_BAR", profile: "125*50", lengthMm: 892 }));
+    if (!r.ok) throw new Error();
+    expect(r.draft).toMatchObject({ partType: "PLATE", thicknessMm: 50, geometry: { width: 0.125, length: 0.892, nestAs: "1D" } });
+  });
+
+  it("a flat bar whose size cannot be read is reported, not guessed", () => {
+    const r = buildPartFromPiece(piece({ partType: "FLAT_BAR", profile: "IPE200" }));
     expect(r.ok).toBe(false);
+  });
+
+  it("a round bar weighs π/4 d² × 0.00785 per metre; a square bar side × side", () => {
+    const round = buildPartFromPiece(piece({ partType: "BAR", profile: "Ø20", lengthMm: 1000 }));
+    const square = buildPartFromPiece(piece({ partType: "BAR", profile: "25x25", lengthMm: 1000 }));
+    if (!round.ok || !square.ok) throw new Error();
+    expect(round.draft.geometry.weightPerMeter).toBeCloseTo(2.4661, 3);
+    expect(square.draft.geometry.weightPerMeter).toBeCloseTo(4.9063, 3);
   });
 
   it("the material falls back to Steel, like the 2D import", () => {

@@ -38,7 +38,8 @@ export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 export function parsePartType(v: string): Piece1DInput["partType"] {
   const k = norm(v);
   if (!k) return undefined;
-  if (k === "plate" || k === "pl" || k === "flat") return "PLATE";
+  if (k === "flatbar" || k === "fb" || k === "flat" || k === "plate" || k === "pl") return "FLAT_BAR";
+  if (k === "bar" || k === "roundbar" || k === "round" || k === "rb") return "BAR";
   if (k === "pipe" || k === "tube") return "PIPE";
   if (k === "hotrolled" || k === "hr" || k === "hotroll" || k === "section" || k === "profile") return "HOT_ROLLED";
   return undefined;

@@ -48,11 +48,11 @@ export async function buildReportCombined(input: CombinedInput): Promise<Blob> {
   const list: PartListInput = input.partList ?? { drawings: [], lists: null };
 
   addPlatesPartList(wb, list, name);
-  addSectionsPartList(wb, list, name);
-  addAccessoriesPartList(wb, list, name);
-
   // weights and areas of the bars: the Part List's own kg/m and paint area per metre win over the built-in tables
   const maps = profileMaps(input.partList);
+  addSectionsPartList(wb, list, name, input.d1?.pieces ?? [], { weightPerMeter: { ...maps.weightPerMeter, ...input.d1?.weightPerMeter }, areaPerMeter: { ...maps.areaPerMeter, ...input.d1?.areaPerMeter } });
+  addAccessoriesPartList(wb, list, name);
+
   const raw: RawRow[] = [];
   const notes: string[] = [];
   if (input.d2) { raw.push(...rawRows2D(input.d2.result, input.d2.S)); notes.push(...notes2D(input.d2.result)); }

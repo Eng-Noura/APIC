@@ -9,9 +9,9 @@
 // whose size cannot be read is reported with the reason instead of being added with a guess.
 // Pure functions only (no React, no fetch, no database), so they are easy to test.
 
-import { profileWeightPerMeter } from "@/features/nesting/report/profile-weight";
+import { areaPerMeterOf, normalizeBarKind, parseFlatBarSize, parsePipeSize, weightPerMeterOf } from "@/features/nesting/report/profile-weight";
 
-export type Piece1DKind = "HOT_ROLLED" | "PIPE" | "PLATE";
+export type Piece1DKind = "FLAT_BAR" | "BAR" | "HOT_ROLLED" | "PIPE";
 
 export interface NestPiece {
   /** Id of the piece inside the 1D nest (stable while the piece exists). */
@@ -42,7 +42,7 @@ export function parseNestPieces(data: unknown): NestPiece[] {
     if (p.segment != null) continue;
     const qty = isNum(p.qty) ? Math.round(p.qty) : 0;
     if (qty <= 0) continue;
-    const type = p.partType === "PLATE" || p.partType === "PIPE" ? p.partType : "HOT_ROLLED";
+    const type = normalizeBarKind(p.partType);
     out.push({
       id: p.id,
       name: str(p.name),
@@ -65,11 +65,8 @@ const fmt = (x: number) => String(round(x, 2));
 
 /** "PIPE OD60.3x3.2" -> outer diameter 60.3 mm, wall 3.2 mm. Null when the size cannot be read. */
 export function parsePipeProfile(profile: string): { odMm: number; thicknessMm: number } | null {
-  const m = /^\s*PIPE\s*OD\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*$/i.exec(profile);
-  if (!m) return null;
-  const odMm = Number(m[1]);
-  const thicknessMm = Number(m[2]);
-  return odMm > 0 && thicknessMm > 0 ? { odMm, thicknessMm } : null;
+  const s = parsePipeSize(profile);
+  return s ? { odMm: s.od, thicknessMm: s.t } : null;
 }
 
 /** Key that identifies a Part List part by what the 1D tool shows for it: "<drawing> #<item> <description>". */
@@ -107,7 +104,8 @@ export interface PieceOverrides {
 }
 
 export interface PartDraft {
-  partType: "HOT_ROLLED" | "PIPE";
+  /** A flat bar is a plate cut as a bar (geometry.nestAs = "1D"): its Part List weight / paint area are the plate's. */
+  partType: "PLATE" | "HOT_ROLLED" | "PIPE";
   description: string;
   material: string;
   qty: number;
@@ -121,7 +119,6 @@ export type DraftResult = { ok: true; draft: PartDraft } | { ok: false; reason: 
 export function buildPartFromPiece(p: NestPiece, over: PieceOverrides = {}): DraftResult {
   const description = pieceDescription(p);
   const material = p.material || "Steel";
-  if (p.partType === "PLATE") return { ok: false, reason: "Plate — plates are taken from the 2D nest" };
   if (!(p.lengthMm > 0)) return { ok: false, reason: "no cut length yet" };
   const length = round(p.lengthMm / 1000, 6);
 
@@ -136,15 +133,26 @@ export function buildPartFromPiece(p: NestPiece, over: PieceOverrides = {}): Dra
   }
 
   if (!p.profile) return { ok: false, reason: "no profile" };
-  const known = profileWeightPerMeter(p.profile);
+
+  if (p.partType === "FLAT_BAR") {
+    const s = parseFlatBarSize(p.profile);
+    if (!s) return { ok: false, reason: `flat bar size not readable from "${p.profile}" — write it like 125x50 (width x thickness)` };
+    return { ok: true, draft: { partType: "PLATE", description, material, qty: p.qty, thicknessMm: s.t, geometry: { width: round(s.w / 1000, 6), length, nestAs: "1D" } } };
+  }
+
+  // bar (round / square) and hot rolled: a Hot rolled part with its kg per metre and paint area per metre
+  const known = weightPerMeterOf(p.partType, p.profile);
   const weight = over.weightPerMeter && over.weightPerMeter > 0 ? over.weightPerMeter : known;
-  if (!weight) return { ok: false, reason: `weight per metre of profile ${p.profile} is not known` };
+  if (!weight) {
+    return { ok: false, reason: p.partType === "BAR" ? `bar size not readable from "${p.profile}" — write it like Ø20, or 25x25 for a square bar` : `weight per metre of profile ${p.profile} is not known` };
+  }
+  const paint = areaPerMeterOf(p.partType, p.profile);
   return {
     ok: true,
-    draft: { partType: "HOT_ROLLED", description, material, qty: p.qty, thicknessMm: null, geometry: { profile: p.profile, length, weightPerMeter: round(weight, 4) } },
+    draft: { partType: "HOT_ROLLED", description, material, qty: p.qty, thicknessMm: null, geometry: { profile: p.profile, length, weightPerMeter: round(weight, 4), ...(paint ? { paintAreaPerMeter: round(paint, 5) } : {}) } },
   };
 }
 
 /** Weight per metre the standard table gives for this piece's profile (null = unknown), to prefill an input. */
 export const knownWeightPerMeter = (p: Pick<NestPiece, "profile" | "partType">): number | null =>
-  p.partType === "HOT_ROLLED" && p.profile ? (() => { const w = profileWeightPerMeter(p.profile); return w ? round(w, 4) : null; })() : null;
+  p.profile && p.partType !== "PIPE" ? (() => { const w = weightPerMeterOf(p.partType, p.profile); return w ? round(w, 4) : null; })() : null;

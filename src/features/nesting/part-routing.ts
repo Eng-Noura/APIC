@@ -28,8 +28,8 @@ export interface Piece1DInput {
   /** Cut length in mm. */
   length: number;
   qty: number;
-  /** Plate / hot rolled / pipe. Optional: missing = hot rolled. */
-  partType?: "PLATE" | "HOT_ROLLED" | "PIPE";
+  /** Flat bar / bar / hot rolled / pipe. Optional: missing = hot rolled. */
+  partType?: "FLAT_BAR" | "BAR" | "HOT_ROLLED" | "PIPE";
 }
 
 const num = (v: unknown): number => {
@@ -57,7 +57,8 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
       const length = mm(num(g.length));
       const profile = String(g.profile ?? "").trim();
       if (length <= 0) return { error: "no length" };
-      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: "HOT_ROLLED" } };
+      // a flat bar typed in the Part List as a profile ("FB60x6") is a flat bar for the 1D tool too
+      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: /^\s*(FB|FLAT\s*BAR)\b/i.test(profile) ? "FLAT_BAR" : "HOT_ROLLED" } };
     }
     case "PIPE": {
       const length = mm(num(g.length));
@@ -74,7 +75,7 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
       if (length <= 0) return { error: "no length" };
       if (width <= 0) return { error: "no width" };
       const profile = `FB ${fmt(width)}${part.thicknessMm ? `x${fmt(part.thicknessMm)}` : ""}`;
-      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: "PLATE" } };
+      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: "FLAT_BAR" } };
     }
     default:
       return { error: `${part.partType} has no bar length` };

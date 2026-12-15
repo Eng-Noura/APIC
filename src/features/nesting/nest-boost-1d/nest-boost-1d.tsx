@@ -37,6 +37,7 @@ import {
   overallStats,
   parseSourceLengths,
   PART_TYPES_1D,
+  typeOf1D,
   resizeBar,
   runOptimize1DAsync,
   splitLongLength,
@@ -53,7 +54,7 @@ const selectCls = "h-8 rounded-md border border-input bg-background px-2 text-xs
 
 function TypeSelect({ value, onChange, className = "" }: { value: PartType1D | undefined; onChange: (v: PartType1D) => void; className?: string }) {
   return (
-    <select className={`${selectCls} ${className}`} value={value ?? DEFAULT_PART_TYPE_1D} onChange={(e) => onChange(e.target.value as PartType1D)}>
+    <select className={`${selectCls} ${className}`} value={typeOf1D(value)} onChange={(e) => onChange(e.target.value as PartType1D)}>
       {PART_TYPES_1D.map((t) => (
         <option key={t.value} value={t.value}>{t.label}</option>
       ))}
@@ -1144,7 +1145,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                         <td className="p-1" />
                         <td className="p-1 font-semibold">#{p.sn}-{k + 1}</td>
                         <td className="p-1">↳ {p.name} (S{String(k + 1).padStart(2, "0")})</td>
-                        <td className="p-1">{PART_TYPES_1D.find((t) => t.value === (p.partType ?? DEFAULT_PART_TYPE_1D))?.label ?? ""}</td>
+                        <td className="p-1">{PART_TYPES_1D.find((t) => t.value === typeOf1D(p.partType))?.label ?? ""}</td>
                         <td className="p-1">{p.profile}</td>
                         <td className="p-1">{p.material}</td>
                         <td className="p-1 tabular-nums">{Math.round(len * 1000) / 1000}</td>
@@ -1167,7 +1168,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
                       <TypeSelect value={pieceForm.partType} onChange={(v) => setPieceForm((f) => ({ ...f, partType: v }))} />
                     </td>
                     <td className="p-1">
-                      <Input className="h-8 w-28" placeholder="e.g. IPE120" value={pieceForm.profile} onChange={(e) => setPieceForm((f) => ({ ...f, profile: e.target.value }))} />
+                      <Input className="h-8 w-28" placeholder={PART_TYPES_1D.find((t) => t.value === pieceForm.partType)?.hint ?? "e.g. IPE120"} value={pieceForm.profile} onChange={(e) => setPieceForm((f) => ({ ...f, profile: e.target.value }))} />
                     </td>
                     <td className="p-1">
                       <Input className="h-8 w-24" placeholder="e.g. S235" value={pieceForm.material} onChange={(e) => setPieceForm((f) => ({ ...f, material: e.target.value }))} />
@@ -1318,7 +1319,7 @@ export function NestBoost1D({ active = true }: { active?: boolean } = {}) {
             </div>
             <label className="space-y-1 text-xs font-medium">
               Profile
-              <Input placeholder="e.g. IPE120" value={pieceForm.profile} onChange={(e) => setPieceForm((f) => ({ ...f, profile: e.target.value }))} />
+              <Input placeholder={PART_TYPES_1D.find((t) => t.value === pieceForm.partType)?.hint ?? "e.g. IPE120"} value={pieceForm.profile} onChange={(e) => setPieceForm((f) => ({ ...f, profile: e.target.value }))} />
             </label>
             <label className="space-y-1 text-xs font-medium">
               Material

@@ -119,9 +119,9 @@ describe("1D nest <-> BOQ quantity sync", () => {
       nest1d().pieces.push(piece(2, 1));
       expect((await getNestSyncStatus("proj")).summary.unlinked).toBe(1);
     });
-    it("does not count plates, or pieces that came from the Part List", async () => {
+    it("does not count pieces that came from the Part List", async () => {
       db.drawings = [{ drawingNumber: "A-1", parts: [{ itemNo: 2, description: "Rib" }] }];
-      nest1d().pieces.push(piece(2, 1, { partType: "PLATE" }), piece(3, 1, { partId: "x" }), piece(4, 1, { name: "A-1 #2 Rib" }));
+      nest1d().pieces.push(piece(3, 1, { partId: "x" }), piece(4, 1, { name: "A-1 #2 Rib" }));
       expect((await getNestSyncStatus("proj")).summary.unlinked).toBe(0);
     });
   });
