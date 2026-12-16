@@ -15,6 +15,8 @@ import { loopsToDxf } from "@/server/calc/dxf-out";
 import { buildManualShape, manualPartName, type ManualShape } from "@/features/nesting/nest-boost/engine";
 import { shapeToPart, type ShapeName } from "./parts-excel";
 import { useSteelSections } from "./use-steel-sections";
+import { isRodProfile } from "@/features/nesting/part-routing";
+import { areaPerMeterOf, weightPerMeterOf } from "@/features/nesting/report/profile-weight";
 import type { PartSide, PartType, TakeoffPartRow } from "./types";
 
 type Tab = "2D" | "1D" | "ACC";
@@ -231,7 +233,11 @@ export function AddPartDialog({
   // a typed profile that is in the section library fills in its weight (and paint area)
   function setProfile(value: string) {
     const hit = sections.find(value);
-    setF((p) => ({ ...p, profile: value, ...(hit ? { kgPerM: String(hit.weightPerMeter), paintPerM: hit.paintAreaPerMeter ? String(hit.paintAreaPerMeter) : p.paintPerM } : {}) }));
+    // a rod ("Ø20", "25x25") is not in the section library: its weight and paint area follow from its size
+    const rodKg = !hit && isRodProfile(value) ? weightPerMeterOf("BAR", value) : null;
+    const rodPaint = rodKg ? areaPerMeterOf("BAR", value) : null;
+    const r3 = (x: number) => String(Math.round(x * 1000) / 1000);
+    setF((p) => ({ ...p, profile: value, ...(hit ? { kgPerM: String(hit.weightPerMeter), paintPerM: hit.paintAreaPerMeter ? String(hit.paintAreaPerMeter) : p.paintPerM } : rodKg ? { kgPerM: r3(rodKg), paintPerM: rodPaint ? r3(rodPaint) : p.paintPerM } : {}) }));
   }
 
   const built = build(f, tab);

@@ -39,6 +39,14 @@ const plateSchema = z.object({
     cutoffFormula: z.string().max(200).optional().nullable(),
     // "1D" = a flat bar: cut to length from stock bars in 1D Nesting instead of nested on a sheet
     nestAs: z.literal("1D").optional().nullable(),
+    // The typed-in shape (mm) of a curved plate. The sizes above are only its bounding box, so 2D Nesting uses this to draw
+    // the real outline without a DXF. Without it the part would stay "needs a DXF" and never reach the nest.
+    nestShape: z.object({
+      kind: z.literal("arc"),
+      r: z.number().min(0),
+      w: z.number().positive(),
+      angle: z.number().positive().max(360),
+    }).optional().nullable(),
   }),
   areaFormula: z.string().max(300).optional().nullable(),
 });

@@ -4,13 +4,14 @@
 //   1D (sections, pipes)  -> queued for the 1D tool (same as the "Send to Nesting" button)
 //   2D plain rectangles   -> queued for the 2D tool as they are: the nest tool builds the outline from Length x Width,
 //                            so no DXF is needed
+//   2D arcs               -> queued too: the typed-in radius / width / angle (geometry.nestShape) gives the real outline
 //   2D other shapes       -> triangle / trapezoid / cut-outs / typed area: a plain rectangle would be the wrong shape,
 //                            so they are NOT guessed; they stay in the Part List and need a real DXF
 //   accessories           -> never nested
 //
 // The queue is read by the nesting tools when they open (project-context -> nest-boost / nest-boost-1d).
 
-import { plainRectangleMm } from "@/features/nesting/part-routing";
+import { nestShapeOf, plainRectangleMm } from "@/features/nesting/part-routing";
 
 export interface ImportedPart {
   id: string;
@@ -38,7 +39,7 @@ export async function sendImportedToNesting(
 ): Promise<SendResult> {
   const ids1D = parts.filter((p) => (p.partType === "HOT_ROLLED" || p.partType === "PIPE") && num(p.geometry.length) > 0).map((p) => p.id);
   const plates = parts.filter((p) => p.partType === "PLATE");
-  const ids2D = plates.filter((p) => plainRectangleMm(p)).map((p) => p.id);
+  const ids2D = plates.filter((p) => plainRectangleMm(p) || nestShapeOf(p)).map((p) => p.id);
 
   if (ids2D.length) queueForNesting(ids2D, "2D");
   if (ids1D.length) queueForNesting(ids1D, "1D");

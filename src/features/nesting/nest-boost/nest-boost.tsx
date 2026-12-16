@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { nestKindOf, plainRectangleMm } from "@/features/nesting/part-routing";
+import { nestKindOf, nestShapeOf, plainRectangleMm } from "@/features/nesting/part-routing";
 import { register2D } from "../report/report-store";
 import type { Report2DInput } from "../report/report-2d";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -2006,6 +2006,18 @@ export function NestBoost({ active = true }: { active?: boolean } = {}) {
             // a plate that was made FROM this nest is already in it
             if (part.nestKind === "2D" && part.nestPartId !== null) { skipped.push(`${label}: it came from this nest`); continue; }
             if (part.qty <= 0) { skipped.push(`${label}: qty is 0`); continue; }
+            // A curved plate (Arc) typed in the Part List has no DXF: its radius / width / angle give the real outline.
+            const typed = !part.dxf?.valid ? nestShapeOf(part) : null;
+            if (typed) {
+              const added = addManualPart(gs, typed, { name: label, th: part.thicknessMm ?? 0, material: part.material ?? "", qty: part.qty }, cnt);
+              if ("error" in added) { skipped.push(`${label}: ${added.error}`); continue; }
+              // link the row to its Part List part, like every imported plate (name, thickness, material and quantity stay one thing)
+              gs = added.groups.map((g) => (g.id === added.id ? { ...g, partId: part.id } : g));
+              seen.add(part.id);
+              ok++;
+              text += `${label}: ${part.qty} pcs, ${part.material ? `${part.material}, ` : ""}${part.thicknessMm ?? "?"} mm → typed-in ${typed.kind} outline\n`;
+              continue;
+            }
             // A plain Length x Width plate with no DXF is nested straight from its size (mm, scale 1).
             const rect = !part.dxf?.valid ? plainRectangleMm(part) : null;
             if (!rect) {

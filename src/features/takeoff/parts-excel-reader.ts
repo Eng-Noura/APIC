@@ -31,7 +31,10 @@ export async function readExcelSheets(data: ArrayBuffer | Uint8Array): Promise<E
     const rows: ExcelCell[][] = [];
     ws.eachRow({ includeEmpty: true }, (row, n) => {
       const cells: ExcelCell[] = [];
-      for (let c = 1; c <= Math.max(row.cellCount, ws.columnCount); c++) cells.push(plain(row.getCell(c).value));
+      // Only cells that hold a value are visited. A sheet can claim all 16384 columns (a whole-row style or validation, e.g. A1:XFD301):
+      // asking for every column of every row took minutes and froze the page, with nothing to read in those cells.
+      row.eachCell({ includeEmpty: false }, (cell, c) => { cells[c - 1] = plain(cell.value); });
+      for (let i = 0; i < cells.length; i++) cells[i] ??= null;
       rows[n - 1] = cells;
     });
     for (let i = 0; i < rows.length; i++) rows[i] ??= [];

@@ -1,4 +1,5 @@
 import type { TakeoffPartRow } from "@/features/takeoff/types";
+import { parseBarSize } from "@/features/nesting/report/profile-weight";
 
 /**
  * Which nesting tool a Part List part belongs to.
@@ -37,6 +38,16 @@ const num = (v: unknown): number => {
   return Number.isFinite(x) ? x : 0;
 };
 
+/**
+ * A Hot rolled part whose profile is a solid bar — a rod: round ("Ø20", "D20", "R10" = radius, "BAR 20", "RB20") or square /
+ * rectangular ("25x25"). A bare number is NOT taken for a rod. Flat bars ("FB 60x6") are decided before this is asked.
+ */
+export function isRodProfile(profile: string): boolean {
+  if (/^\s*(?:FB|FLAT|PL)/i.test(profile)) return false; // a flat bar / plate size is not a rod
+  if (!parseBarSize(profile)) return false;
+  return /^\s*(?:BAR|ROUND|RB|[ØøDdRr⌀])/i.test(profile) || /[x×*]/i.test(profile);
+}
+
 /** Trims float noise: 0.1+0.2 m -> 300 mm, not 300.00000000000006. */
 const mm = (metres: number) => Math.round(metres * 1000 * 100) / 100;
 
@@ -57,8 +68,9 @@ export function partTo1DPiece(part: TakeoffPartRow): { piece: Piece1DInput } | {
       const length = mm(num(g.length));
       const profile = String(g.profile ?? "").trim();
       if (length <= 0) return { error: "no length" };
-      // a flat bar typed in the Part List as a profile ("FB60x6") is a flat bar for the 1D tool too
-      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: /^\s*(FB|FLAT\s*BAR)\b/i.test(profile) ? "FLAT_BAR" : "HOT_ROLLED" } };
+      // a flat bar typed in the Part List as a profile ("FB60x6") is a flat bar for the 1D tool too; a rod ("Ø20", "25x25") is a Bar
+      const kind = /^\s*(FB|FLAT\s*BAR)\b/i.test(profile) ? "FLAT_BAR" : isRodProfile(profile) ? "BAR" : "HOT_ROLLED";
+      return { piece: { name: part.description, profile, material, length, qty: part.qty, partType: kind } };
     }
     case "PIPE": {
       const length = mm(num(g.length));
@@ -98,10 +110,19 @@ export function plainRectangleMm(part: { partType: string; geometry: Record<stri
   return l > 0 && w > 0 ? { l, w } : null;
 }
 
+/** The typed-in outline (mm) of a curved plate (an Arc), or null. Lets a plate without a DXF be nested with its real shape. */
+export function nestShapeOf(part: { partType: string; geometry: Record<string, unknown> | null }): { kind: "arc"; r: number; w: number; angle: number } | null {
+  if (part.partType !== "PLATE" || isBarGeometry(part.geometry)) return null;
+  const s = (part.geometry ?? {}).nestShape as Record<string, unknown> | null | undefined;
+  if (!s || s.kind !== "arc") return null;
+  const r = num(s.r), w = num(s.w), angle = num(s.angle);
+  return r >= 0 && w > 0 && angle > 0 && angle <= 360 ? { kind: "arc", r, w, angle } : null;
+}
+
 /** True when the part can be sent to a nesting tool: a plate with a valid DXF or a plain rectangle, or a part with a bar length. */
 export function isNestable(part: TakeoffPartRow): boolean {
   if (part.qty <= 0) return false;
   if (isBarPlate(part)) return !("error" in partTo1DPiece(part));
-  if (part.partType === "PLATE" || part.partType === "CONE") return !!part.dxf?.valid || !!plainRectangleMm(part);
+  if (part.partType === "PLATE" || part.partType === "CONE") return !!part.dxf?.valid || !!plainRectangleMm(part) || !!nestShapeOf(part);
   return !("error" in partTo1DPiece(part));
 }
