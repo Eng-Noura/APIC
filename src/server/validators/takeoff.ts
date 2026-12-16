@@ -41,12 +41,12 @@ const plateSchema = z.object({
     nestAs: z.literal("1D").optional().nullable(),
     // The typed-in shape (mm) of a curved plate. The sizes above are only its bounding box, so 2D Nesting uses this to draw
     // the real outline without a DXF. Without it the part would stay "needs a DXF" and never reach the nest.
-    nestShape: z.object({
-      kind: z.literal("arc"),
-      r: z.number().min(0),
-      w: z.number().positive(),
-      angle: z.number().positive().max(360),
-    }).optional().nullable(),
+    nestShape: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("circle"), d: z.number().positive(), hole: z.number().positive().optional() }),
+      z.object({ kind: z.literal("triangle"), a: z.number().positive(), b: z.number().positive(), angle: z.number().positive().lt(180), hole: z.number().positive().optional() }),
+      z.object({ kind: z.literal("trapezoid"), a: z.number().positive(), b: z.number().positive(), h: z.number().positive(), right: z.boolean().optional(), hole: z.number().positive().optional() }),
+      z.object({ kind: z.literal("arc"), r: z.number().min(0), w: z.number().positive(), angle: z.number().positive().max(360), hole: z.number().positive().optional() }),
+    ]).optional().nullable(),
   }),
   areaFormula: z.string().max(300).optional().nullable(),
 });

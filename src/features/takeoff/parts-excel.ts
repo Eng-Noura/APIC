@@ -7,6 +7,7 @@
 // works on that. All sizes in the sheet are mm (angles in degrees); the app stores metres, so they are converted here.
 
 import { computeTakeoffPart } from "@/server/calc/takeoff";
+import { nestShapeFromInput } from "./nest-shape";
 
 export type ExcelCell = string | number | null;
 export interface ExcelSheetData {
@@ -143,7 +144,6 @@ export function shapeToPart(shape: ShapeName, thkMm: number | null, s: ShapeInpu
   let area = ""; // formula in metres
   let length = 0, width = 0; // bounding size in metres (what the part list shows; nesting uses the DXF / the formula area)
   let plain: ShapeResult | null = null;
-  let nestShape: { kind: "arc"; r: number; w: number; angle: number } | null = null; // typed-in outline, for 2D Nesting
 
   switch (shape) {
     case "Rectangle": {
@@ -216,7 +216,6 @@ export function shapeToPart(shape: ShapeName, thkMm: number | null, s: ShapeInpu
       const R = m(s.radius + s.width);
       area = withCuts(`${fmt(s.angle!)}/360*PI()*((${fmt(m(s.radius))}+${fmt(m(s.width))})^2-${fmt(m(s.radius))}^2)`);
       width = R; length = 2 * R * Math.sin(rad(Math.min(s.angle!, 180) / 2));
-      nestShape = { kind: "arc", r: s.radius, w: s.width, angle: s.angle! };
       break;
     }
   }
@@ -227,7 +226,7 @@ export function shapeToPart(shape: ShapeName, thkMm: number | null, s: ShapeInpu
     return { body: { partType: "PLATE", thicknessMm: thkMm, geometry: { width: w, length: l }, areaFormula: fmt(s.areaOverride) } };
   }
   if (plain) return plain;
-  return { body: { partType: "PLATE", thicknessMm: thkMm, geometry: { width: Math.max(width, 0.001), length: Math.max(length, 0.001), ...(nestShape ? { nestShape } : {}) }, areaFormula: area } };
+  return { body: { partType: "PLATE", thicknessMm: thkMm, geometry: { width: Math.max(width, 0.001), length: Math.max(length, 0.001), ...(nestShapeFromInput(shape, s) ? { nestShape: nestShapeFromInput(shape, s) } : {}) }, areaFormula: area } };
 }
 
 // ------------------------------------------------------------------------------------------------ reading a workbook

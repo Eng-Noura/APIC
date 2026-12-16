@@ -1,5 +1,6 @@
 import type { TakeoffPartRow } from "@/features/takeoff/types";
 import { parseBarSize } from "@/features/nesting/report/profile-weight";
+import { cleanNestShape, nestShapeFromFormula, type NestShape } from "@/features/takeoff/nest-shape";
 
 /**
  * Which nesting tool a Part List part belongs to.
@@ -110,13 +111,14 @@ export function plainRectangleMm(part: { partType: string; geometry: Record<stri
   return l > 0 && w > 0 ? { l, w } : null;
 }
 
-/** The typed-in outline (mm) of a curved plate (an Arc), or null. Lets a plate without a DXF be nested with its real shape. */
-export function nestShapeOf(part: { partType: string; geometry: Record<string, unknown> | null }): { kind: "arc"; r: number; w: number; angle: number } | null {
+/** The typed-in outline (mm) of a plate that is not a plain rectangle (circle, triangle, trapezoid, arc), or null. Lets a plate without a DXF be nested with its real shape. */
+export function nestShapeOf(part: { partType: string; geometry: Record<string, unknown> | null; areaFormula?: string | null }): NestShape | null {
   if (part.partType !== "PLATE" || isBarGeometry(part.geometry)) return null;
-  const s = (part.geometry ?? {}).nestShape as Record<string, unknown> | null | undefined;
-  if (!s || s.kind !== "arc") return null;
-  const r = num(s.r), w = num(s.w), angle = num(s.angle);
-  return r >= 0 && w > 0 && angle > 0 && angle <= 360 ? { kind: "arc", r, w, angle } : null;
+  const g = part.geometry ?? {};
+  const kept = cleanNestShape(g.nestShape);
+  if (kept) return kept;
+  // saved before the outline was kept: a plain circle / arc can still be read back from its area formula
+  return nestShapeFromFormula(part.areaFormula ?? null, num(g.width), num(g.length));
 }
 
 /** True when the part can be sent to a nesting tool: a plate with a valid DXF or a plain rectangle, or a part with a bar length. */
