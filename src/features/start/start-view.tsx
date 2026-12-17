@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { localStamp } from "@/features/takeoff/local-stamp";
 
 /**
  * Where a chosen / new project opens. Nesting & Costing reads `?project=<id>` and opens that project.
@@ -19,12 +20,6 @@ const projectUrl = (id: string) => `/takeoff?project=${encodeURIComponent(id)}`;
 const FREE_NESTING_URL = "/takeoff/nesting";
 
 interface ProjectRow { id: string; number: string; name: string; customer?: { name?: string | null } | null }
-
-function localStamp() {
-  const d = new Date();
-  const p2 = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-}
 
 function StartCard({
   icon: Icon, title, text, disabled, disabledHint, onClick, href,

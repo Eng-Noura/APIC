@@ -5,20 +5,16 @@ import { Loader2, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { planApi } from "@/features/planning/api";
 import { CATEGORY_LABEL, formatSize, type Category } from "./docs";
 import type { DocDTO } from "./dto";
+import { Field } from "@/components/shared/labeled-field";
 
 const selectCls = "flex h-9 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as Category[];
 // Files go through a serverless function, which caps the request body (about 4.5 MB on Vercel).
 const MAX_UPLOAD = 4 * 1024 * 1024;
-
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={className}><Label className="mb-1.5 block text-xs">{label}</Label>{children}</div>;
-}
 
 export function FolderSelect({ value, onChange, folders }: { value: string; onChange: (v: string) => void; folders: string[] }) {
   return (

@@ -2,13 +2,12 @@ import { prisma } from "@/server/db/client";
 import { logActivity } from "./activity-log.service";
 import { PlanningError } from "./planning.service";
 import type { SupplierInput } from "@/server/validators/procurement";
+import { isUnique } from "./prisma-errors";
 
 export interface SupplierDTO {
   id: string; name: string; contactName: string | null; phone: string | null; email: string | null; address: string | null; notes: string | null;
   active: boolean; orders: number;
 }
-
-const isUnique = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
 
 export async function listSuppliers(): Promise<SupplierDTO[]> {
   const rows = await prisma.supplier.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], include: { _count: { select: { orders: true } } } });

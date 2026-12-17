@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { GroupingsData } from "@/server/services/part-grouping.service";
+import { errorOf } from "./error-of";
 
 /** The three ways to group parts. Assembly also fixes quantities; Scope and Work Order are plain labels. */
 export type GroupKind = "assembly" | "scope" | "workOrder";
@@ -15,11 +16,6 @@ export const GROUP_KIND_LABEL: Record<GroupKind, string> = { assembly: "Assembly
 
 const NEW = "__new__";
 const NONE = "__none__";
-
-async function errorOf(res: Response, fallback: string) {
-  const body = await res.json().catch(() => null);
-  return typeof body?.error === "string" ? body.error : fallback;
-}
 const post = (url: string, body: unknown) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function Body({ kind, projectId, partIds, data, onClose, onDone }: {

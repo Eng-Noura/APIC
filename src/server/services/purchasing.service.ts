@@ -6,9 +6,9 @@ import { PlanningError } from "./planning.service";
 import { dateToIso, isoToDate } from "@/features/planning/calendar";
 import { docNumber, nextSequence, poState, poTotal, remainingToOrder, validatePoLines, validateReceipt, type PoState } from "@/features/procurement/procurement";
 import type { PurchaseOrderInput, PurchaseOrderUpdateInput, ReceiptInput } from "@/server/validators/procurement";
+import { isUnique } from "./prisma-errors";
 
 const i2 = (d: Date | null | undefined) => (d ? dateToIso(d) : null);
-const isUnique = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
 type Actor = { id: string; name: string };
 
 export interface PoLineDTO { id: string; materialId: string; code: string | null; description: string; spec: string | null; unit: string; orderedQty: number; receivedQty: number; unitPrice: number | null }

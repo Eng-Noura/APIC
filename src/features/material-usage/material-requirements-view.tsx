@@ -11,6 +11,7 @@ import { PurchaseRequestDialog } from "./purchase-request-dialog";
 import { toast } from "sonner";
 import { STATUS_LABEL, summarize, type ReqRow, type ReqStatus } from "./requirements";
 import type { MaterialRequirementsData } from "@/server/services/material-usage.service";
+import { Th, Td } from "./table-cells";
 
 const PAGE = 8;
 const FILTERS = ["All", "Plate", "Pipe", "Profile", "Flat"] as const;
@@ -245,8 +246,6 @@ function Details({ r, projectId, canOrder, onOrder }: { r: ReqRow; projectId: st
 }
 
 const Line = ({ label, value, red }: { label: string; value: string; red?: boolean }) => <div className={cn("flex justify-between gap-3", red && "text-red-600")}><dt className={red ? "" : "text-muted-foreground"}>{label}</dt><dd className="font-semibold tabular-nums">{value}</dd></div>;
-const Th = ({ children, left }: { children: React.ReactNode; left?: boolean }) => <th className={cn("px-3 py-2.5 font-semibold", left ? "text-left" : "text-right")}>{children}</th>;
-const Td = ({ children }: { children: React.ReactNode }) => <td className="px-3 py-2.5 text-right tabular-nums">{children}</td>;
 function Kpi({ icon, tint, value, label, pct }: { icon: React.ReactNode; tint: string; value: number; label: string; pct?: number }) {
   return <Card><CardContent className="flex items-center gap-4 p-4"><div className={cn("flex h-14 w-14 shrink-0 items-center justify-center rounded-full", tint)}>{icon}</div><div><p className="text-3xl font-semibold leading-none">{value}</p><p className="mt-1 text-sm text-muted-foreground">{label}{pct != null && <span className="ml-1.5 text-xs">({pct}%)</span>}</p></div></CardContent></Card>;
 }

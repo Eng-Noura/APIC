@@ -2,9 +2,9 @@
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Prices, UsageRow, UsageTotals } from "./usage";
+import { tons } from "./format";
 
 const money = (n: number) => Math.round(n).toLocaleString("en-US");
-const tons = (kg: number) => (kg / 1000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const pct = (n: number) => `${n.toFixed(1)}%`;
 
 /** Print-friendly Material & Usage table; use the browser's "Save as PDF". */

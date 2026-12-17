@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AlertCircle, ArrowDownToLine, BarChart3, Boxes, CheckCircle2, FileSpreadsheet, FileText, ListChecks, Recycle, Scale, TrendingUp, Zap, Layers, PieChart as PieIcon } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -11,12 +11,14 @@ import { scheduleStatus } from "@/features/reports/project-report";
 import { ProjectStrip } from "@/features/reports/project-strip";
 import { buildUsage, DEFAULT_PRICES, DEFAULT_TARGET_PCT, parsePrice, topUsage } from "./usage";
 import type { MaterialUsageData } from "@/server/services/material-usage.service";
+import { tons } from "./format";
+import { Th, Td } from "./table-cells";
+import { Panel } from "@/components/shared/icon-panel";
 
 const BLUE = "#2563eb", GREEN = "#16a34a", GREY = "#e2e8f0";
 const STORAGE_KEY = "materialUsage.prices";
 
 const money = (n: number) => Math.round(n).toLocaleString("en-US");
-const tons = (kg: number) => (kg / 1000).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const pct = (n: number) => `${n.toFixed(1)}%`;
 const axisMoney = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : String(v));
 
@@ -215,21 +217,9 @@ function Kpi({ icon, tint, label, value, valueClass, note }: { icon: React.React
   );
 }
 
-function Panel({ icon, title, action, children }: { icon: React.ReactNode; title: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between gap-2 space-y-0 pb-3"><CardTitle className="flex items-center gap-2 text-base">{icon}{title}</CardTitle>{action}</CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  );
-}
-
 function Legend({ color, label, value }: { color: string; label: string; value: string }) {
   return <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color }} /><div><p className="font-medium leading-tight">{label}</p><p className="text-xs text-muted-foreground">{value}</p></div></li>;
 }
-
-const Th = ({ children, left }: { children: React.ReactNode; left?: boolean }) => <th className={cn("px-3 py-2.5 font-semibold", left ? "text-left" : "text-right")}>{children}</th>;
-const Td = ({ children }: { children: React.ReactNode }) => <td className="px-3 py-2.5 text-right tabular-nums">{children}</td>;
 
 function Action({ icon, label, href, newTab }: { icon: React.ReactNode; label: string; href: string; newTab?: boolean }) {
   return (

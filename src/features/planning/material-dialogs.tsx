@@ -5,19 +5,15 @@ import { Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { planApi } from "./api";
 import type { MaterialDTO, OrderDTO } from "./materials";
 import type { MaterialsData } from "@/server/services/materials.service";
+import { Field } from "@/components/shared/labeled-field";
 
 const selectCls = "flex h-9 w-full rounded-lg border border-input bg-card px-3 py-1 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring";
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
-
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={className}><Label className="mb-1.5 block text-xs">{label}</Label>{children}</div>;
-}
 
 // -------------------------------------------------------------------------- material
 function MaterialForm({ onOpenChange, projectId, data, material }: { onOpenChange: (o: boolean) => void; projectId: string; data: MaterialsData; material: MaterialDTO | null }) {

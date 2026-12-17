@@ -8,12 +8,12 @@ import { PlanningError, applyProgress } from "./planning.service";
 import { dateToIso, isoToDate } from "@/features/planning/calendar";
 import { docNumber, nextSequence } from "@/features/procurement/procurement";
 import {
-  STAGES, STAGE_FIELD, STAGE_LABEL, canComplete, canUndo, descendantWbsIds, parsePieceCode, pickEligible, pieceCode, pieceProgress, projectProduction,
-  unitWeight, workOrderStats, type ProjectProduction, type Stage, type WorkOrderStats,
+STAGES,STAGE_FIELD,STAGE_LABEL,canComplete,canUndo,descendantWbsIds,parsePieceCode,pickEligible,pieceCode,pieceProgress,projectProduction,
+unitWeight,workOrderStats,type ProjectProduction,type Stage,type WorkOrderStats,
 } from "@/features/production/production";
+import { isUnique } from "./prisma-errors";
 
 type Actor = { id: string; name: string };
-const isUnique = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
 const MAX_PIECES = 5000;
 const todayIso = () => new Date().toISOString().slice(0, 10);
 

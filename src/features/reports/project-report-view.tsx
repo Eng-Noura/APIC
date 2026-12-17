@@ -3,13 +3,14 @@ import * as React from "react";
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BadgeCheck, CalendarDays, ChevronRight, Coins, Download, FileSpreadsheet, FileText, Gauge, ListChecks, PieChart as PieIcon, TrendingUp, Waypoints, AlertCircle } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { ChartLegend, SCurveChart } from "@/features/planning/charts";
 import { fmtLong, } from "@/features/planning/gantt-chart";
 import { ProjectStrip } from "./project-strip";
 import { delayText, scheduleStatus, type StatusTone } from "./project-report";
 import type { ProjectReportData } from "@/server/services/project-reports.service";
+import { Panel } from "@/components/shared/icon-panel";
 
 const TONE_TEXT: Record<StatusTone, string> = { good: "text-green-600", warn: "text-amber-600", bad: "text-red-600", muted: "text-muted-foreground" };
 const BLUE = "#1d4ed8", GREEN = "#16a34a", AMBER = "#f59e0b", GREY = "#e2e8f0";
@@ -158,15 +159,6 @@ function Kpi({ icon, tint, label, value, valueClass, children }: { icon: React.R
       <div className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-xl", tint)}>{icon}</div>
       <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-muted-foreground">{label}</p><p className={cn("truncate text-2xl font-semibold tracking-tight", valueClass)}>{value}</p>{children}</div>
     </CardContent></Card>
-  );
-}
-
-function Panel({ icon, title, action, children }: { icon: React.ReactNode; title: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between gap-2 space-y-0 pb-3"><CardTitle className="flex items-center gap-2 text-base">{icon}{title}</CardTitle>{action}</CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
   );
 }
 

@@ -5,17 +5,13 @@ import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { planApi } from "@/features/planning/api";
 import { addDays, daysBetween } from "./quotation";
 import type { QuotationRowDTO } from "./dto";
+import { Field } from "@/components/shared/labeled-field";
 
 const today = () => new Date().toISOString().slice(0, 10);
-
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={className}><Label className="mb-1.5 block text-xs">{label}</Label>{children}</div>;
-}
 
 // ------------------------------------------------------------------ create / edit header
 export interface QuotationFormValues { id: string; section: string | null; description: string; currency: string; issueDate: string; validUntil: string | null; profitMargin: number | null; preparedBy: string | null }

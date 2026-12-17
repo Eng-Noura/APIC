@@ -10,14 +10,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { BoqData, GroupRowDTO } from "@/server/services/part-group.service";
 import type { TakeoffDrawingRow, TakeoffPartRow } from "./types";
+import { errorOf } from "./error-of";
 
 const fmt = (n: number, d = 1) => n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
 const NO_PARENT = "__none__";
-
-async function errorOf(res: Response, fallback: string) {
-  const body = await res.json().catch(() => null);
-  return typeof body?.error === "string" ? body.error : fallback;
-}
 
 // ------------------------------------------------------------------------------------------------ group form
 

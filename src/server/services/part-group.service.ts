@@ -6,20 +6,19 @@ import { ensureNestInSync } from "./nest-sync-guard";
 import { prisma } from "@/server/db/client";
 import { buildDefaultAreaFormula, computeTakeoffPart, type PartType } from "@/server/calc/takeoff";
 import {
-  BoqGroupError, effectiveQtyMap, groupedPartQty, planPartQtyUpdates, rollupGroups, splitWeights, wouldCreateCycle,
-  type GroupNode, type WeightSplit,
+BoqGroupError,effectiveQtyMap,groupedPartQty,planPartQtyUpdates,rollupGroups,splitWeights,wouldCreateCycle,
+type GroupNode,type WeightSplit,
 } from "@/server/calc/boq-groups";
 import type { AssignPartsInput, PartGroupInput } from "@/server/validators/part-group";
 import { logActivity, logPartEvents } from "./activity-log.service";
 import { trackPartChange } from "./part-undo.service";
+import { isUnique } from "./prisma-errors";
 
 export class PartGroupError extends Error {
   constructor(message: string, public status = 400) {
     super(message);
   }
 }
-
-const isUnique = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
 
 const loadNodes = (projectId: string): Promise<GroupNode[]> =>
   prisma.partGroup.findMany({ where: { projectId }, select: { id: true, parentId: true, qty: true } });

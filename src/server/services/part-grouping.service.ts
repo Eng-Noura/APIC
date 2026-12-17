@@ -8,13 +8,13 @@ import { dateToIso, isoToDate } from "@/features/planning/calendar";
 import type { AssignGroupingInput, GroupingInput, GroupingKind } from "@/server/validators/part-grouping";
 import { logActivity, logPartEvents } from "./activity-log.service";
 import { trackPartChange } from "./part-undo.service";
+import { isUnique } from "./prisma-errors";
 
 export class PartGroupingError extends Error {
   constructor(message: string, public status = 400) {
     super(message);
   }
 }
-const isUnique = (e: unknown) => typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
 
 export interface ScopeRowDTO { id: string; description: string; partCount: number; totalKg: number }
 export interface WorkOrderGroupRowDTO { id: string; code: string; name: string; dueDate: string | null; remark: string | null; partCount: number; totalKg: number }

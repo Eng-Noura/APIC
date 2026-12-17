@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { snText, type Group, type OptResult, type Settings } from "../nest-boost/engine";
 import { addImageAt, addKeyValues, addTable, addTitle, pct, round, sheetName, stamp, workbookToBlob, type Cell } from "./excel-common";
-import { addRawMaterialSheet, countText, MIN_REMAIN_MM, split, type RawRow } from "./raw-material";
+import { addRawMaterialSheet, countText, split, type RawRow } from "./raw-material";
 
 /** Steel plate weight factor: kg per (m² · mm) — same constant as Part List. */
 const DENSITY = 7.85;

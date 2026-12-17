@@ -2,16 +2,15 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  FolderKanban, Activity, Users2, FileText, ClipboardList, UserCog, ArrowUpRight,
+FolderKanban,Activity,Users2,FileText,ClipboardList,UserCog,ArrowUpRight,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { KpiCard } from "@/components/shared/kpi-card";
-import { ProjectStatusBadge } from "@/components/shared/status-badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { formatDate, initials } from "@/lib/utils";
 import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend,
+BarChart,Bar,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer,
+PieChart,Pie,Cell,Legend,
 } from "recharts";
 
 interface DashboardData {

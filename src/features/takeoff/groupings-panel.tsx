@@ -8,13 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { GroupingsData, ScopeRowDTO, WorkOrderGroupRowDTO } from "@/server/services/part-grouping.service";
+import { errorOf } from "./error-of";
 
 const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-async function errorOf(res: Response, fallback: string) {
-  const body = await res.json().catch(() => null);
-  return typeof body?.error === "string" ? body.error : fallback;
-}
 
 type Editing = { kind: "scope"; row: ScopeRowDTO | null } | { kind: "workOrder"; row: WorkOrderGroupRowDTO | null } | null;
 

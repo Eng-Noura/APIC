@@ -2,6 +2,7 @@
 import * as React from "react";
 import { useActiveProject } from "@/components/layout/active-project";
 import type { HistoryEntry, ProjectOption } from "./types";
+import { localStamp } from "./local-stamp";
 
 interface TakeoffProjectContextValue {
   projects: ProjectOption[];
@@ -70,12 +71,6 @@ async function api<T>(url: string, init?: RequestInit, errors: Record<number, st
 }
 
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-
-function localStamp() {
-  const d = new Date();
-  const p2 = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-}
 
 /**
  * Holds the single "active workspace" for the whole Takeoff section (Part List + DXF

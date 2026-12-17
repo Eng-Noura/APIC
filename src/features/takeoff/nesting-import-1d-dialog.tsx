@@ -9,13 +9,12 @@ import { Input } from "@/components/ui/input";
 import { useTakeoffProject } from "./project-context";
 import type { TakeoffDrawingRow } from "./types";
 import {
-  buildPartFromPiece, isFromPartList, knownWeightPerMeter, labelSet, parseNestPieces, parsePipeProfile, partListLabel, pieceDescription,
-  type NestPiece,
+buildPartFromPiece,isFromPartList,knownWeightPerMeter,labelSet,parseNestPieces,parsePipeProfile,partListLabel,pieceDescription,
+type NestPiece,
 } from "./nest-1d-parts";
+import { selectCls } from "./nesting-import-styles";
 
 const NEW_DRAWING = "__new__";
-const selectCls =
-  "h-9 w-full rounded-md border border-input bg-background px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 type Status = "idle" | "importing" | "done" | "error";
 interface Row extends NestPiece {
